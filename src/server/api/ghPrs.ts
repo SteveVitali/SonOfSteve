@@ -39,11 +39,12 @@ export interface GitHubPr {
 
 /** Extract owner/repo from a clone URL. */
 function parseCloneUrl(cloneUrl: string): { owner: string; repo: string } | null {
-  // SSH: git@github.com:octo-org/octo-repo.git
-  const sshMatch = cloneUrl.match(/github\.com[:/]([^/]+)\/([^/.]+)/);
+  const normalized = cloneUrl.replace(/\.git$/, "");
+  // SSH: git@github.com:octo-org/octo-web
+  const sshMatch = normalized.match(/github\.com[:/]([^/]+)\/(.+)$/);
   if (sshMatch) return { owner: sshMatch[1], repo: sshMatch[2] };
-  // HTTPS: https://github.com/octo-org/octo-repo.git
-  const httpsMatch = cloneUrl.match(/github\.com\/([^/]+)\/([^/.]+)/);
+  // HTTPS: https://github.com/octo-org/octo-web
+  const httpsMatch = normalized.match(/github\.com\/([^/]+)\/(.+)$/);
   if (httpsMatch) return { owner: httpsMatch[1], repo: httpsMatch[2] };
   return null;
 }
