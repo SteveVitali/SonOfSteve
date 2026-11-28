@@ -76,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GitHub issue templates (bug report, feature request) and PR template
 - `.editorconfig` for consistent editor settings
 - `.nvmrc` for Node.js version pinning
-- `engines` field in package.json enforcing Node >= 20
+- `engines` field in package.json enforcing Node >= 22
 
 ### Changed
 

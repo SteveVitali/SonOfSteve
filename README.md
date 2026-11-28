@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/SteveVitali/son-of-steve/actions/workflows/ci.yml/badge.svg)](https://github.com/SteveVitali/son-of-steve/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](.nvmrc)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](.nvmrc)
 
 Son of Steve is a **self-hosted coding agent orchestrator**. Point it at your repos, mention it in Slack or Discord (or use the web UI), and it autonomously writes code, runs tests, opens PRs, monitors CI, and fixes failures — all on your own machine. It also provides persistent knowledge bases with advanced hybrid retrieval and multi-strategy RAG research, a GitHub analytics hub, and LLM-powered conversational interfaces. Your code and data never leave your infrastructure.
 
@@ -84,7 +84,7 @@ The AI coding agent space is crowded. Here's where Son of Steve fits:
 
 ### Prerequisites
 
-- **Node.js 20+**
+- **Node.js 22+**
 - **MongoDB** (local or Atlas)
 - **GitHub CLI** (`gh`) authenticated (`gh auth login`)
 - **Claude Code CLI** (`claude`) installed and configured
