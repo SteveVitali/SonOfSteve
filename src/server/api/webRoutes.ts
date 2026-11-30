@@ -93,7 +93,7 @@ export function createWebRoutes(config: ServerConfig): Router {
     try {
       const parsed = CreateJobFromWebSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const job = await jobService.createJobFromWeb(parsed.data);
@@ -109,7 +109,7 @@ export function createWebRoutes(config: ServerConfig): Router {
     try {
       const parsed = CreateRespondToCommentsFromWebSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const job = await jobService.createRespondToCommentsJob(parsed.data);
@@ -153,7 +153,7 @@ export function createWebRoutes(config: ServerConfig): Router {
     try {
       const parsed = CreateSelfReviewPrSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const job = await jobService.createSelfReviewPrJob(parsed.data);
@@ -169,7 +169,7 @@ export function createWebRoutes(config: ServerConfig): Router {
     try {
       const parsed = CreateAddReviewCommentsSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const job = await jobService.createAddReviewCommentsJob(parsed.data);

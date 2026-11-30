@@ -72,20 +72,20 @@ export type CreateJobFromWeb = z.infer<typeof CreateJobFromWebSchema>;
 
 export const CreateRespondToCommentsFromWebSchema = z.object({
   requested_by: z.string().min(1, "requested_by is required"),
-  pr_url: z.string().url("pr_url must be a valid URL"),
+  pr_url: z.url("pr_url must be a valid URL"),
   parent_task_id: z.string().optional(),
 });
 export type CreateRespondToCommentsFromWeb = z.infer<typeof CreateRespondToCommentsFromWebSchema>;
 
 export const CreateSelfReviewPrSchema = z.object({
   requested_by: z.string().min(1, "requested_by is required"),
-  pr_url: z.string().url("pr_url must be a valid URL"),
+  pr_url: z.url("pr_url must be a valid URL"),
 });
 export type CreateSelfReviewPr = z.infer<typeof CreateSelfReviewPrSchema>;
 
 export const CreateAddReviewCommentsSchema = z.object({
   requested_by: z.string().min(1, "requested_by is required"),
-  pr_url: z.string().url("pr_url must be a valid URL"),
+  pr_url: z.url("pr_url must be a valid URL"),
 });
 export type CreateAddReviewComments = z.infer<typeof CreateAddReviewCommentsSchema>;
 
@@ -108,7 +108,7 @@ export const WorkerEventSchema = z.object({
 
 const MetricsSchema = z
   .object({
-    durations: z.record(z.number()).optional(),
+    durations: z.record(z.string(), z.number()).optional(),
     claude: z
       .object({
         sessions: z.array(z.any()).optional(),
