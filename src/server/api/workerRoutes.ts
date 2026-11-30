@@ -131,7 +131,7 @@ export function createWorkerRoutes(
     try {
       const parsed = ClaimJobSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const { requested_by, node_id, lease_seconds } = parsed.data;
@@ -160,7 +160,7 @@ export function createWorkerRoutes(
     try {
       const parsed = HeartbeatSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const { node_id, extend_seconds } = parsed.data;
@@ -184,7 +184,7 @@ export function createWorkerRoutes(
     try {
       const parsed = WorkerEventSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const { node_id, type, payload } = parsed.data;
@@ -204,7 +204,7 @@ export function createWorkerRoutes(
     try {
       const parsed = CompleteJobSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const { node_id, result_summary, pr_urls, ci, metrics } = parsed.data;
@@ -233,7 +233,7 @@ export function createWorkerRoutes(
     try {
       const parsed = SubmitPlanSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const { node_id, plan_summary, metrics } = parsed.data;
@@ -262,7 +262,7 @@ export function createWorkerRoutes(
     try {
       const parsed = CompleteJobSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const { node_id, result_summary, pr_urls, ci, metrics } = parsed.data;
@@ -315,7 +315,7 @@ export function createWorkerRoutes(
     try {
       const parsed = FailJobSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: "Invalid request", details: parsed.error.errors });
+        res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
         return;
       }
       const { node_id, error, pr_urls, ci, metrics } = parsed.data;

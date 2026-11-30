@@ -4,6 +4,7 @@ import {
   CompleteJobSchema,
   CreateJobFromSlackSchema,
   CreateJobFromWebSchema,
+  CreateSelfReviewPrSchema,
   FailJobSchema,
   HeartbeatSchema,
   WorkerEventSchema,
@@ -136,6 +137,45 @@ describe("CompleteJobSchema", () => {
     });
     // Date coercion should work
     expect(result.ci?.runs?.[0].updated_at).toBeInstanceOf(Date);
+  });
+
+  it("accepts metrics.durations as a string-keyed record of numbers", () => {
+    const result = CompleteJobSchema.parse({
+      node_id: "w1",
+      result_summary: "done",
+      metrics: { durations: { clone: 1.5, claude: 42 } },
+    });
+    expect(result.metrics?.durations).toEqual({ clone: 1.5, claude: 42 });
+  });
+
+  it("rejects non-numeric metrics.durations values", () => {
+    expect(() =>
+      CompleteJobSchema.parse({
+        node_id: "w1",
+        result_summary: "done",
+        metrics: { durations: { clone: "slow" } },
+      }),
+    ).toThrow();
+  });
+});
+
+describe("CreateSelfReviewPrSchema", () => {
+  it("accepts a valid PR URL", () => {
+    const result = CreateSelfReviewPrSchema.parse({
+      requested_by: "user1",
+      pr_url: "https://github.com/org/repo/pull/1",
+    });
+    expect(result.pr_url).toBe("https://github.com/org/repo/pull/1");
+  });
+
+  it("rejects an invalid PR URL with the custom message", () => {
+    const result = CreateSelfReviewPrSchema.safeParse({
+      requested_by: "user1",
+      pr_url: "not a url",
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["pr_url"]);
+    expect(result.error?.issues[0]?.message).toBe("pr_url must be a valid URL");
   });
 });
 
