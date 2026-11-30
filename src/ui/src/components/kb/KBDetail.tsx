@@ -634,7 +634,6 @@ export function KBDetail() {
         <input
           ref={folderInputRef}
           type="file"
-          /* @ts-expect-error webkitdirectory is non-standard but widely supported */
           webkitdirectory=""
           onChange={handleIngest}
           disabled={ingesting}

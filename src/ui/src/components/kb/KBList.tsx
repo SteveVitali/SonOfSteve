@@ -405,7 +405,6 @@ export function KBList() {
             <input
               ref={createFolderRef}
               type="file"
-              /* @ts-expect-error webkitdirectory is non-standard but widely supported */
               webkitdirectory=""
               onChange={handleCreateFileSelect}
               style={{ display: "none" }}
