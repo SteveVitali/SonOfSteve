@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { markdownToSlack, slackToMarkdown } from "./slackMarkdown.js";
+import { markdownToSlack, neutralizeBroadcastMentions, slackToMarkdown } from "./slackMarkdown.js";
 
 describe("slackToMarkdown", () => {
   it("converts Slack bold *text* to markdown **text**", () => {
@@ -97,5 +97,24 @@ describe("markdownToSlack", () => {
     const input = "## Summary\n\nHere is the answer.\n\n- Point one\n- Point two";
     const result = markdownToSlack(input);
     expect(result).toBe("*Summary*\n\nHere is the answer.\n\n- Point one\n- Point two");
+  });
+});
+
+describe("neutralizeBroadcastMentions", () => {
+  it("renders broadcast and group mentions as plain text", () => {
+    expect(
+      neutralizeBroadcastMentions(
+        "hey <!channel> and <!here|here> and <!everyone> and <!subteam^S123|@devs> and <!subteam^S9>",
+      ),
+    ).toBe("hey @channel and @here and @everyone and @devs and @group");
+  });
+
+  it("keeps user mentions and links", () => {
+    const t = "ping <@U123> see <https://x.example|docs>";
+    expect(neutralizeBroadcastMentions(t)).toBe(t);
+  });
+
+  it("is applied by markdownToSlack", () => {
+    expect(markdownToSlack("# Hi <!channel>")).toBe("*Hi @channel*");
   });
 });

@@ -21,6 +21,8 @@ export interface FakeCall {
   argv: string[];
   stdin: string;
   cwd: string;
+  /** Names of the environment variables the process received. */
+  envKeys: string[];
 }
 
 export interface FakeCli {
@@ -46,7 +48,7 @@ const fs = require("node:fs");
 const argv = process.argv.slice(2);
 let stdin = "";
 try { if (!process.stdin.isTTY) stdin = fs.readFileSync(0, "utf8"); } catch {}
-fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv: [${JSON.stringify(name)}, ...argv], stdin, cwd: process.cwd() }) + "\\n");
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv: [${JSON.stringify(name)}, ...argv], stdin, cwd: process.cwd(), envKeys: Object.keys(process.env) }) + "\\n");
 const map = ${JSON.stringify(map)};
 const joined = argv.join(" ");
 const key = Object.keys(map).find((k) => joined.startsWith(k));

@@ -1,5 +1,6 @@
 import { type Request, type Response, Router } from "express";
 import { createLogger } from "../../shared/logger.js";
+import { isTrustedUser } from "../auth/chatAccess.js";
 import type { DiscordPoster } from "../discord/discordClient.js";
 import {
   ClaimJobSchema,
@@ -25,6 +26,8 @@ function pstr(v: unknown): string {
 export function createWorkerRoutes(
   slackPoster?: SlackPoster,
   discordPoster?: DiscordPoster,
+  /** Owner IDs, so thread messages can be marked trusted/untrusted for the agent. */
+  owners: { slack?: string; discord?: string } = {},
 ): Router {
   const router = Router();
 
@@ -346,7 +349,10 @@ export function createWorkerRoutes(
           res.status(400).json({ error: "channel_id and thread_ts required" });
           return;
         }
-        const messages = await slackPoster.fetchThread(channelId, threadTs);
+        const messages = (await slackPoster.fetchThread(channelId, threadTs)).map((m) => ({
+          ...m,
+          trusted: isTrustedUser(m.user, owners.slack ?? ""),
+        }));
         res.json({ messages });
       } catch (err: unknown) {
         log.error("Thread fetch error", { error: (err as Error).message });
