@@ -60,21 +60,23 @@ function buildSystemPromptAndTools(trusted: boolean): {
     return {
       systemPromptTemplate: prompt,
       tools,
-      model: config.model || configuredModel,
+      model: config.model || currentModel(),
     };
   } catch {
     log.warn("Routing config not available, using empty config");
-    return { systemPromptTemplate: "", tools: [], model: configuredModel };
+    return { systemPromptTemplate: "", tools: [], model: currentModel() };
   }
 }
 
 let provider: LLMProvider | null = null;
-let configuredModel = getModelForRole("routing");
+/** Fixed model (tests); otherwise resolved per call so UI edits apply live. */
+let modelOverride: string | undefined;
+const currentModel = () => modelOverride || getModelForRole("routing");
 
-export function initMessageRouter(llmProvider: LLMProvider, model: string) {
+export function initMessageRouter(llmProvider: LLMProvider, model?: string) {
   provider = llmProvider;
-  configuredModel = model;
-  log.info("Message router initialized", { model });
+  modelOverride = model;
+  log.info("Message router initialized", { model: currentModel() });
 }
 
 async function buildJobsContext(): Promise<string> {
@@ -304,7 +306,7 @@ export async function routeMessage(
     systemPrompt = systemPrompt.replace("{MEMORY_CONTEXT}", "");
     memoryResult = { memoryContext: contextResult.context, userContext: contextResult.profile };
   }
-  const activeModel = model || configuredModel;
+  const activeModel = model || currentModel();
 
   // Build message history from thread context
   const messages: { role: "user" | "assistant"; content: string | ContentBlock[] }[] = [];

@@ -15,8 +15,8 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SLACK_APP_TOKEN` | No | Socket Mode app token (`xapp-...`). Slack is optional — leave blank to disable. |
 | `SLACK_BOT_TOKEN` | No | Bot OAuth token (`xoxb-...`). Required if Slack is enabled. |
 | `SLACK_BOT_USER_ID` | No | Bot's Slack user ID (`U...`). Required if Slack is enabled. |
-| `SOS_LLM_PROVIDER` | No (default: `openai_compatible`) | LLM provider: `anthropic` or `openai_compatible` ([setup](SLACK_SETUP.md#llm-powered-message-routing)) |
-| `SOS_LLM_MODEL` | No (default: `claude-opus-4.5`) | Model name/string for the LLM provider |
+| `SOS_LLM_PROVIDER` | No (default: `openai_compatible` if `SOS_LLM_BASE_URL` is set, else `anthropic`) | LLM provider: `anthropic` or `openai_compatible` ([setup](SLACK_SETUP.md#llm-powered-message-routing)) |
+| `SOS_LLM_MODEL` | No (default: `claude-sonnet-5-5`) | Model for routing and chat replies |
 | `SOS_LLM_API_KEY` | No | API key for the LLM provider. Falls back to `ANTHROPIC_API_KEY` if not set. |
 | `SOS_LLM_BASE_URL` | Only for `openai_compatible` | Base URL for OpenAI-compatible endpoint (e.g., LiteLLM proxy) |
 | `SOS_SLACK_JOB_OWNER` | No | The `requested_by` value to assign to Slack-created jobs (defaults to `SOS_REQUESTED_BY_SLACK_USER`). Must match the worker's `SOS_REQUESTED_BY_SLACK_USER` so workers claim Slack jobs. The original Slack user is stored separately for attribution. |
@@ -41,7 +41,7 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SOS_REPO_REGISTRY` | No | Path to `repo-registry.yaml` (also used by server for PR listing and registry editor) |
 | `WEB_BASIC_AUTH_USER` | No | Optional HTTP Basic auth for the web UI, **in addition to** the web token. Set both or neither: a half-set pair stops the server at startup |
 | `WEB_BASIC_AUTH_PASS` | No | See `WEB_BASIC_AUTH_USER` |
-| `SOS_WORKER_PROCESSES` | No (default: 1) | Number of worker processes to auto-spawn on server startup; `0` disables. Keep it at 1 unless your repos are separate: worktree slots and repo locks are per-process |
+| `SOS_WORKER_PROCESSES` | No (default: 1) | Number of worker processes to auto-spawn on server startup; `0` disables. Worktree slots are claimed with on-disk locks, so several workers can share a repo (up to its `max_worktrees`) |
 | `SOS_JOB_MAX_ATTEMPTS` | No (default: 3) | Times a job may be claimed. A job whose lease keeps expiring (a crashing worker, or a step longer than the lease) fails with `TOO_MANY_ATTEMPTS` instead of being re-run, and re-paid for, indefinitely |
 | `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
 | `SOS_ALLOWED_USERS` | No | Comma-separated Slack/Discord user IDs trusted like the owner (see [Who can do what](#who-can-do-what-in-slack-and-discord)) |
@@ -100,10 +100,10 @@ The research pipeline uses a separate, typically cheaper LLM for its internal re
 
 | Variable | Required | Description |
 |---|---|---|
-| `SOS_RESEARCH_LLM_MODEL` | No (default: `claude-opus-4.5`) | Model for research reasoning calls. Supports any OpenAI-compatible model. |
+| `SOS_RESEARCH_LLM_MODEL` | No (default: `gpt-4.1-mini`) | Model for research reasoning calls, at `SOS_RESEARCH_LLM_BASE_URL` (OpenAI by default). To use Claude, point the base URL at a gateway such as LiteLLM. |
 | `SOS_RESEARCH_LLM_API_KEY` | Only if research pipeline is used | API key for the research LLM. Falls back to `OPENAI_API_KEY` if not set. |
 | `SOS_RESEARCH_LLM_BASE_URL` | No (default: `https://api.openai.com/v1`) | Base URL for the research LLM API (e.g., a LiteLLM proxy). |
-| `SOS_RESEARCH_LLM_TEMPERATURE` | No (default: `0.0`) | Temperature for research LLM calls. `0.0` for deterministic reasoning. |
+| `SOS_RESEARCH_LLM_TEMPERATURE` | No (default: not sent) | Temperature for research LLM calls. Leave unset for Claude models, which reject sampling parameters. |
 | `SOS_RESEARCH_LLM_MAX_TOKENS` | No (default: `2048`) | Max output tokens per research LLM call. |
 
 The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls. Other `config_overrides` are limited to the stage toggles and budgets, clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); LLM calls made inside agent tools count toward the budget. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
@@ -114,9 +114,9 @@ Model assignments are centralized in `src/shared/modelConfig.ts`. Each role can 
 
 | Variable | Default | Description |
 |---|---|---|
-| `SOS_LLM_MODEL` | `claude-opus-4.5` | Slack/chat message routing, intent classification, and tool-calling |
+| `SOS_LLM_MODEL` | `claude-sonnet-5-5` | Slack/chat message routing, intent classification, and tool-calling |
 | `SOS_TITLE_MODEL` | (inherits `SOS_LLM_MODEL`) | Job and chat conversation title generation |
-| `SOS_RESEARCH_LLM_MODEL` | `claude-opus-4.5` | Research pipeline reasoning calls |
+| `SOS_RESEARCH_LLM_MODEL` | `gpt-4.1-mini` | Research pipeline reasoning calls |
 | `SOS_RAPTOR_MODEL` | (inherits `SOS_RESEARCH_LLM_MODEL`) | RAPTOR tree cluster summarization |
 | `SOS_IMAGE_MODEL` | `gpt-image-1` | Image generation model |
 | `SOS_IMAGE_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the image generation provider (OpenAI-compatible) |
@@ -125,18 +125,18 @@ Model assignments are centralized in `src/shared/modelConfig.ts`. Each role can 
 | `SOS_MEMORY_MODEL` | `gpt-4.1-mini` | Memory system LLM (fact extraction, curation, reflection, evolution) |
 | `SOS_CONTEXT_MODEL` | `gpt-4.1-mini` | Context reranker LLM (unified context assembly; see Unified Context Layer for its API key/base URL vars) |
 
-You can also override model assignments via `model-config.yaml` in the project root. **File overrides take highest precedence** (YAML file > env var > hardcoded default):
+Each role's default is reachable at that role's default endpoint: routing and titles use the main LLM provider (Anthropic by default), while research, memory, context and embeddings use an OpenAI-compatible endpoint (api.openai.com unless their `*_BASE_URL` is set).
+
+You can also override model assignments via `model-config.yaml` next to `repo-registry.yaml` (or `SOS_MODEL_CONFIG`). The web UI's Models page edits it, and changes apply without a restart. It isn't tracked in git; see `model-config.example.yaml`. **File overrides take highest precedence** (YAML file > env var > hardcoded default), and the server logs a warning when a file value overrides a different env var:
 
 ```yaml
-routing: claude-opus-4.5
-titleGeneration: claude-opus-4.5
-research: claude-opus-4.5
-raptorSummarization: claude-opus-4.5
-imageGeneration: gpt-image-1
+routing: claude-sonnet-5-5
+titleGeneration: claude-haiku-5-5
+research: gpt-4.1-mini
 embedding: text-embedding-3-small
-memory: gpt-4.1-mini
-context: gpt-4.1-mini
 ```
+
+Cost estimates (used only when a provider doesn't report cost) know current Claude pricing, including Opus 5.5 ($4/$20 per million tokens), Sonnet 5.5 ($2/$10) and Haiku 5.5 ($0.10/$0.50).
 
 The active model registry is exposed via `GET /api/web/models` and logged at server startup.
 
