@@ -90,6 +90,8 @@ The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activ
 | `SOS_KB_MAX_EXTRACTED_MB` | No (default: `500`) | Maximum total bytes extracted from a single `.zip`/`.tar`/`.tar.gz` archive. Checked before extraction (declared zip sizes, decompressed tar stream size) and again on what landed on disk. |
 | `SOS_KB_MAX_ARCHIVE_ENTRIES` | No (default: `5000`) | Maximum number of entries (files + directories) in a single archive. Archives containing absolute paths, `..` segments, symlinks/hard links or special files are rejected outright. |
 
+RAPTOR summary trees are rebuilt from scratch: the previous summary levels are replaced, never mixed with new ones. A failed summarization call fails the build and records the error, instead of quietly storing raw chunk excerpts as "summaries". After uploads, a rebuild is scheduled once uploads go quiet (`SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS`, default `120`), so a burst of uploads leads to one rebuild instead of one per upload. Builds interrupted by a restart are marked as such at startup.
+
 Vector search (knowledge base and memory) uses **cosine similarity**, from 0 (unrelated) to 1 (same direction). Every similarity setting means that: a KB's `min_similarity_score` (default 0.3), the research strategies' thresholds, and the memory thresholds. Earlier versions converted LanceDB's default L2 distance with `1/(1+d)`, which gave even unrelated text about 0.33, so thresholds below that let everything through. Existing vector data doesn't need re-indexing.
 
 ## Research Pipeline (LLM)

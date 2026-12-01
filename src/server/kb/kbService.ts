@@ -53,7 +53,7 @@ import {
   removeDocumentRecord,
   updateKB,
 } from "./kbRepo.js";
-import { buildRaptorTree } from "./raptor/treeBuilder.js";
+import { scheduleRaptorBuild } from "./raptor/treeBuilder.js";
 import { runResearchPipeline } from "./research/pipeline.js";
 import { getStrategyConfig } from "./research/strategies.js";
 import {
@@ -599,19 +599,9 @@ export async function ingestIntoKBWithJob(
       chunks: totalChunksAdded,
     });
 
-    // Auto-trigger RAPTOR build if documents were actually added
+    // Schedule a debounced RAPTOR rebuild if documents were actually added
     if (totalDocsAdded > 0) {
-      try {
-        const updatedKb = await findKB(kbId);
-        if (updatedKb) {
-          log.info("Auto-triggering RAPTOR build after upload", { kbId });
-          buildRaptorTree(kbId, updatedKb.chunk_count).catch((err) => {
-            log.error("Auto-RAPTOR build failed", { kbId, error: err.message });
-          });
-        }
-      } catch (err: any) {
-        log.error("Failed to auto-trigger RAPTOR build", { kbId, error: err.message });
-      }
+      scheduleRaptorBuild(kbId, async () => (await findKB(kbId))?.chunk_count ?? 0);
     }
   };
 

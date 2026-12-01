@@ -8,7 +8,12 @@ import { createLogger } from "../../../shared/logger.js";
 import type { RaptorConfig, RaptorStatus } from "../../../shared/researchTypes.js";
 import { getEmbeddingProvider } from "../embeddings.js";
 import { createResearchLLMClient } from "../research/llmClient.js";
-import { addToKBTable, listKBRecordsAtLevel, type VectorRecord } from "../vectorStore.js";
+import {
+  addToKBTable,
+  deleteKBSummaries,
+  listKBRecordsAtLevel,
+  type VectorRecord,
+} from "../vectorStore.js";
 import { type ClusterInput, kMeansClusters } from "./clusterer.js";
 import { getRaptorStatus, saveRaptorStatus } from "./raptorRepo.js";
 import { summarizeCluster } from "./summarizer.js";
@@ -89,6 +94,10 @@ export async function buildRaptorTree(
 
     const nodesPerLevel: Record<number, number> = {};
     let currentLevel = 0;
+
+    // A rebuild replaces the whole tree: drop the previous summary levels
+    // first, so old and new summaries never mix (they used to accumulate).
+    await deleteKBSummaries(kbId);
 
     // Load level-0 chunks
     let currentNodes = await loadRecordsAtLevel(kbId, 0, totalChunkCount);
@@ -177,9 +186,11 @@ export async function buildRaptorTree(
         build_started_at: new Date(startTime),
       });
 
-      // Summarize each cluster and create next-level records
+      // Summarize each cluster; summaries are embedded together after the loop
+      // (one batched embedding call per level instead of one per cluster).
       const nextLevelNodes: Array<{ id: string; content: string; vector: number[] }> = [];
       const newRecords: VectorRecord[] = [];
+      const pending: Array<{ summaryText: string; childIds: string[] }> = [];
       let clustersCompleted = 0;
 
       for (const cluster of clusters) {
@@ -211,12 +222,15 @@ export async function buildRaptorTree(
         });
 
         if (!summaryText.trim()) continue;
+        pending.push({ summaryText, childIds: cluster.members.map((m) => m.id) });
+      }
 
-        // Embed the summary
-        const [summaryVector] = await embeddingProvider.embed([summaryText]);
-
+      const summaryVectors =
+        pending.length > 0 ? await embeddingProvider.embed(pending.map((p) => p.summaryText)) : [];
+      for (let i = 0; i < pending.length; i++) {
+        const { summaryText, childIds } = pending[i];
+        const summaryVector = summaryVectors[i];
         const nodeId = uuidv4();
-        const childIds = cluster.members.map((m) => m.id);
 
         const record: VectorRecord = {
           id: nodeId,
@@ -301,4 +315,37 @@ export async function buildRaptorTree(
     });
     throw err;
   }
+}
+
+// ─── Debounced automatic rebuilds ────────────────────────────────
+
+const pendingAutoBuilds = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Quiet period after the last upload before an automatic rebuild (ms). */
+export function raptorAutoBuildDelayMs(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number.parseInt(env.SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS ?? "", 10);
+  return (Number.isFinite(n) && n >= 0 ? n : 120) * 1000;
+}
+
+/**
+ * Schedule an automatic RAPTOR rebuild after uploads. Each call restarts the
+ * timer, so a burst of uploads leads to one rebuild (a full rebuild costs an
+ * LLM call per cluster) instead of one per upload.
+ */
+export function scheduleRaptorBuild(
+  kbId: string,
+  getChunkCount: () => Promise<number>,
+  delayMs: number = raptorAutoBuildDelayMs(),
+): void {
+  const previous = pendingAutoBuilds.get(kbId);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    pendingAutoBuilds.delete(kbId);
+    getChunkCount()
+      .then((count) => buildRaptorTree(kbId, count))
+      .catch((err: Error) => log.error("Auto-RAPTOR build failed", { kbId, error: err.message }));
+  }, delayMs);
+  timer.unref?.();
+  pendingAutoBuilds.set(kbId, timer);
+  log.info("RAPTOR rebuild scheduled", { kbId, delay_ms: delayMs });
 }

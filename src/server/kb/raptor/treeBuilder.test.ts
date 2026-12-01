@@ -24,7 +24,8 @@ vi.mock("../embeddings.js", () => ({
   getEmbeddingProvider: () => ({ dimensions: 4, embed }),
 }));
 
-const { buildRaptorTree } = await import("./treeBuilder.js");
+const { buildRaptorTree, scheduleRaptorBuild } = await import("./treeBuilder.js");
+const { summarizeCluster } = await import("./summarizer.js");
 
 let dir: string;
 beforeAll(async () => {
@@ -75,5 +76,48 @@ describe("buildRaptorTree on real LanceDB (cosine search)", () => {
     // Only the new summaries are embedded; level-0 chunks are not re-embedded.
     const embeddedTexts = embed.mock.calls.flatMap((c) => c[0]);
     expect(embeddedTexts.every((t) => t.startsWith("summary of"))).toBe(true);
+  });
+});
+
+describe("RAPTOR rebuilds", () => {
+  it("replaces the previous summary levels instead of accumulating them", async () => {
+    statuses.clear();
+    await buildRaptorTree("kb-raptor", 12);
+    const firstLevel1 = await listKBRecordsAtLevel("kb-raptor", 1, 1000);
+    statuses.clear();
+    await buildRaptorTree("kb-raptor", 12);
+    const secondLevel1 = await listKBRecordsAtLevel("kb-raptor", 1, 1000);
+
+    expect(secondLevel1.length).toBe(firstLevel1.length);
+    const firstIds = new Set(firstLevel1.map((r) => r.id));
+    expect(secondLevel1.some((r) => firstIds.has(r.id))).toBe(false);
+  });
+
+  it("fails the build (and records the error) when summarization fails", async () => {
+    statuses.clear();
+    vi.mocked(summarizeCluster).mockRejectedValueOnce(new Error("rate limited"));
+    await expect(buildRaptorTree("kb-raptor", 12)).rejects.toThrow("rate limited");
+    expect(statuses.get("kb-raptor")).toMatchObject({
+      building: false,
+      error_message: "rate limited",
+    });
+  });
+
+  it("debounces automatic rebuilds: a burst of uploads leads to one build", async () => {
+    vi.useFakeTimers();
+    try {
+      // Never resolves: we only count how often a build would start.
+      const getCount = vi.fn(() => new Promise<number>(() => {}));
+      scheduleRaptorBuild("kb-debounce", getCount, 1000);
+      vi.advanceTimersByTime(500);
+      scheduleRaptorBuild("kb-debounce", getCount, 1000);
+      vi.advanceTimersByTime(500);
+      scheduleRaptorBuild("kb-debounce", getCount, 1000);
+      expect(getCount).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(getCount).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

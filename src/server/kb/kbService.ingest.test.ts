@@ -24,6 +24,7 @@ vi.mock("./embeddings.js", () => ({
 
 vi.mock("./raptor/treeBuilder.js", () => ({
   buildRaptorTree: vi.fn().mockResolvedValue(undefined),
+  scheduleRaptorBuild: vi.fn(),
 }));
 
 import { closeFTSStore, initFTSStore, searchFTS } from "./ftsStore.js";
