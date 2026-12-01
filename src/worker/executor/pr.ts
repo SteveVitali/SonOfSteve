@@ -1,4 +1,5 @@
 import { createLogger } from "../../shared/logger.js";
+import { redactSecrets } from "../../shared/redact.js";
 import type { RepoEntry } from "./repoRegistry.js";
 import { assertSafeRef, gh, parseGitHubPrUrl, partitionReviewers } from "./safeExec.js";
 
@@ -65,7 +66,7 @@ export function createPr(
   draft?: boolean,
 ): PrCreateResult {
   const isDraft = draft ?? repo.pr?.draft_by_default ?? true;
-  const title = `sos: ${taskText.slice(0, 72)}`;
+  const title = redactSecrets(`sos: ${taskText.slice(0, 72)}`);
 
   const bodyLines: string[] = [];
   bodyLines.push(`## Son of Steve — task \`${taskId}\``);
@@ -86,7 +87,8 @@ export function createPr(
   bodyLines.push("---");
   bodyLines.push("_Created by Son of Steve 🤖_");
 
-  const body = bodyLines.join("\n");
+  // Task text and check output can quote anything: strip secrets before posting.
+  const body = redactSecrets(bodyLines.join("\n"));
 
   // Title and body are passed as argv / stdin, so no shell ever sees them.
   const args = [

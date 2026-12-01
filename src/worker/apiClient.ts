@@ -1,4 +1,5 @@
 import { createLogger } from "../shared/logger.js";
+import { redactSecrets } from "../shared/redact.js";
 import type { CIInfo, JobDoc, JobError, JobMetrics, WorkerEventType } from "../shared/types.js";
 
 const log = createLogger("worker:apiClient");
@@ -100,7 +101,8 @@ export class WorkerApiClient {
         "Content-Type": "application/json",
         Authorization: `Bearer ${this.token}`,
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      // Summaries and errors flow on to Slack/Discord: strip secrets on the way out.
+      ...(body ? { body: redactSecrets(JSON.stringify(body)) } : {}),
     });
 
     if (!res.ok) {

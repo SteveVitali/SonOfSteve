@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type FakeCli, installFakeCli } from "./fakeCli.testutil.js";
-import { fetchUnresolvedThreads, getPrBranch, replyToThread } from "./ghComments.js";
+import {
+  fetchUnresolvedThreads,
+  filterTrustedThreads,
+  getPrBranch,
+  type ReviewThread,
+  replyToThread,
+} from "./ghComments.js";
 
 const PR_URL = "https://github.com/octo-org/octo-repo/pull/7";
 
@@ -91,5 +97,61 @@ describe("ghComments (fake gh on PATH)", () => {
       expect(body.variables).toEqual({ threadId: "T1", body: reply });
       expect(body.query).not.toContain("rm -rf");
     });
+  });
+});
+
+describe("filterTrustedThreads", () => {
+  const comment = (author: string, assoc: string) => ({
+    id: author,
+    body: `from ${author}`,
+    author,
+    authorAssociation: assoc,
+    diffHunk: "",
+  });
+  const threads: ReviewThread[] = [
+    {
+      id: "T1",
+      path: "a.ts",
+      line: 1,
+      startLine: null,
+      comments: [comment("owner", "OWNER"), comment("drive-by", "NONE")],
+    },
+    { id: "T2", path: "b.ts", line: 2, startLine: null, comments: [comment("x", "CONTRIBUTOR")] },
+    { id: "T3", path: "c.ts", line: 3, startLine: null, comments: [comment("m", "MEMBER")] },
+  ];
+
+  it("keeps only owner/member/collaborator comments by default", () => {
+    const { threads: kept, droppedComments } = filterTrustedThreads(threads, undefined);
+    expect(kept.map((t) => t.id)).toEqual(["T1", "T3"]);
+    expect(kept[0].comments.map((c) => c.author)).toEqual(["owner"]);
+    expect(droppedComments).toBe(2);
+  });
+
+  it("SOS_PR_COMMENT_AUTHORS=all keeps everything", () => {
+    expect(filterTrustedThreads(threads, "all").threads).toHaveLength(3);
+  });
+});
+
+describe("replyToThread redaction", () => {
+  let fake: FakeCli;
+  afterEach(() => {
+    fake.restore();
+    delete process.env.SOS_TEST_REPLY_TOKEN;
+  });
+
+  it("strips secrets from replies before posting", () => {
+    fake = installFakeCli({ gh: { "api graphql": "{}" } });
+    process.env.SOS_TEST_REPLY_TOKEN = "very-secret-token-value";
+    const thread: ReviewThread = {
+      id: "T9",
+      path: "a.ts",
+      line: 1,
+      startLine: null,
+      comments: [{ id: "c", body: "b", author: "a", authorAssociation: "OWNER", diffHunk: "" }],
+    };
+    replyToThread(PR_URL, thread, "Token is very-secret-token-value and xoxb-12345678-abcdef");
+    const body = JSON.parse(fake.calls()[0].stdin).variables.body;
+    expect(body).not.toContain("very-secret-token-value");
+    expect(body).not.toContain("xoxb-12345678");
   });
 });
