@@ -113,7 +113,7 @@ describe("routeMessage", () => {
     await expect(routeMessage("fix the bug", "U123")).rejects.toThrow("LLM routing unavailable");
   });
 
-  it("overrides chat → leave_channel when user message has leave intent", async () => {
+  it("never rewrites a chat reply into leave_channel (no regex override)", async () => {
     const provider = makeMockProvider(
       [{ name: "chat", input: { response: "Understood. I'll see myself out. 👋" } }],
       "",
@@ -121,39 +121,7 @@ describe("routeMessage", () => {
     initMessageRouter(provider, "test-model");
 
     const result = await routeMessage("please leave this channel", "U123");
-    expect(result.command).toBe("leave_channel");
-    expect(result.args.farewell).toBe("Understood. I'll see myself out. 👋");
-  });
-
-  it("overrides chat → leave_channel with default farewell when LLM says it can't leave", async () => {
-    const provider = makeMockProvider(
-      [
-        {
-          name: "chat",
-          input: {
-            response: "I don't actually have the ability to leave Slack channels on my own.",
-          },
-        },
-      ],
-      "",
-    );
-    initMessageRouter(provider, "test-model");
-
-    const result = await routeMessage("leave this channel", "U123");
-    expect(result.command).toBe("leave_channel");
-    expect(result.args.farewell).toBe("Alright, I'm out. ✌️");
-  });
-
-  it("overrides chat → leave_channel for 'can you leave the Slack channel'", async () => {
-    const provider = makeMockProvider(
-      [{ name: "chat", input: { response: "I don't have a leave tool." } }],
-      "",
-    );
-    initMessageRouter(provider, "test-model");
-
-    const result = await routeMessage("can you leave the Slack channel now?", "U123");
-    expect(result.command).toBe("leave_channel");
-    expect(result.args.farewell).toBe("Alright, I'm out. ✌️");
+    expect(result.command).toBe("chat");
   });
 
   it("does NOT override chat when user message has no leave intent", async () => {

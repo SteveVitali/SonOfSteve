@@ -104,7 +104,10 @@ async function main() {
   let discordClient: Awaited<ReturnType<typeof createDiscordClient>> | undefined;
   if (discordEnabled) {
     try {
-      discordClient = await createDiscordClient(config.discordBotToken);
+      discordClient = await createDiscordClient(
+        config.discordBotToken,
+        config.discordNotifyUser || undefined,
+      );
       discordPoster = createDiscordPoster(discordClient, config.discordNotifyUser || undefined);
       initDiscordUserResolver(discordClient);
     } catch (err: unknown) {

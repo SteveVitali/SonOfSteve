@@ -208,7 +208,7 @@ describe("executeCommand", () => {
         eventId: "evt_deny_1",
       });
       expect(result.actionTaken).toBe("owner_only: denied");
-      expect(result.reply).toContain("only the primary user");
+      expect(result.reply).toContain("only the bot's owner");
     });
 
     it("denies cancel_job for non-owner on Slack", async () => {
@@ -254,21 +254,38 @@ describe("executeCommand", () => {
       expect(result.actionTaken).toContain("created job");
     });
 
-    it("allows non-owner to use read-only job_status", async () => {
+    it("denies read-only job_status and list_jobs to non-owners by default", async () => {
+      for (const command of ["job_status", "list_jobs"]) {
+        const result = await executeCommand(
+          { command, args: { task_id: "nonexistent" }, reply: "" },
+          nonOwnerCtx,
+        );
+        expect(result.actionTaken).toBe("owner_only: denied");
+      }
+    });
+
+    it("lets non-owners chat", async () => {
       const result = await executeCommand(
-        { command: "job_status", args: { task_id: "nonexistent" }, reply: "" },
+        { command: "chat", args: { response: "hi" }, reply: "hi" },
         nonOwnerCtx,
       );
-      expect(result.actionTaken).toContain("not found");
+      expect(result.actionTaken).toBe("chat");
+    });
+
+    it("treats ctx.trusted (SOS_ALLOWED_USERS) like the owner", async () => {
+      const result = await executeCommand(
+        { command: "list_jobs", args: {}, reply: "" },
+        { ...nonOwnerCtx, trusted: true },
+      );
       expect(result.actionTaken).not.toBe("owner_only: denied");
     });
 
-    it("allows non-owner to use list_jobs", async () => {
+    it("trusted: false overrides an owner ID match", async () => {
       const result = await executeCommand(
         { command: "list_jobs", args: {}, reply: "" },
-        nonOwnerCtx,
+        { ...ctx, trusted: false },
       );
-      expect(result.actionTaken).not.toBe("owner_only: denied");
+      expect(result.actionTaken).toBe("owner_only: denied");
     });
   });
 });
