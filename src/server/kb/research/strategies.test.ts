@@ -38,13 +38,46 @@ describe("strategies", () => {
       expect(config.max_iterations).toBe(1);
     });
 
-    it("applies overrides", () => {
-      const config = getStrategyConfig("deep", { max_iterations: 10, max_llm_calls: 50 });
+    it("applies overrides within limits", () => {
+      const config = getStrategyConfig("deep", { max_iterations: 10, max_llm_calls: 25 });
       expect(config.strategy).toBe("deep");
       expect(config.max_iterations).toBe(10);
-      expect(config.max_llm_calls).toBe(50);
+      expect(config.max_llm_calls).toBe(25);
       // Non-overridden values remain
       expect(config.enable_ircot).toBe(true);
+    });
+
+    it("keeps a well-formed model override", () => {
+      expect(getStrategyConfig("simple", { model: "anthropic/claude-haiku-5-5" }).model).toBe(
+        "anthropic/claude-haiku-5-5",
+      );
+    });
+
+    it("clamps budgets and drops bad models, strategy and unknown or mistyped fields", () => {
+      const config = getStrategyConfig("deep", {
+        max_iterations: 1000,
+        max_llm_calls: 500,
+        max_wall_time_ms: 3_600_000,
+        min_similarity_score: -1,
+        model: "x; rm -rf / && <script>",
+        strategy: "agent",
+        enable_hyde: "yes",
+        bogus: 1,
+      } as never);
+      expect(config.max_iterations).toBe(10);
+      expect(config.max_llm_calls).toBe(30);
+      expect(config.max_wall_time_ms).toBe(120_000);
+      expect(config.min_similarity_score).toBe(0);
+      expect(config.model).toBeUndefined();
+      expect(config.strategy).toBe("deep");
+      expect(config.enable_hyde).toBe(true);
+      expect((config as unknown as Record<string, unknown>).bogus).toBeUndefined();
+    });
+
+    it("falls back to simple for an unknown strategy", () => {
+      const config = getStrategyConfig("nope" as never);
+      expect(config.strategy).toBe("simple");
+      expect(config.max_llm_calls).toBeGreaterThan(0);
     });
 
     it("preserves strategy name even with overrides", () => {

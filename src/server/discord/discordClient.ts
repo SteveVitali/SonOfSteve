@@ -205,7 +205,7 @@ export function createDiscordPoster(client: Client, notifyUserId?: string): Disc
     },
 
     async downloadFile(url: string): Promise<Buffer> {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
       if (!response.ok) {
         throw new Error(`Failed to download file: ${response.status} ${response.statusText}`);
       }

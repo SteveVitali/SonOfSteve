@@ -79,6 +79,7 @@ export function createEmbeddingProvider(config?: EmbeddingConfig): EmbeddingProv
 
         const response = await fetch(`${cfg.baseUrl}/embeddings`, {
           method: "POST",
+          signal: AbortSignal.timeout(60_000),
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${cfg.apiKey}`,

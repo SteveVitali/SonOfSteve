@@ -40,6 +40,11 @@ export function loadWorkerConfig() {
     maxRuntimeMinutes: optionalInt("SOS_MAX_RUNTIME_MINUTES", 60),
     requireLocalTestsBeforePr: optionalBool("SOS_REQUIRE_LOCAL_TESTS_BEFORE_PR", false),
     testLevelDefault: optionalStr("SOS_TEST_LEVEL_DEFAULT", "fast") as "fast" | "full" | "none",
+    /**
+     * Add knowledge-base/memory context to coding-job prompts. Off by default:
+     * retrieved text can include documents or chat written by other people.
+     */
+    jobKbContext: optionalBool("SOS_JOB_KB_CONTEXT", false),
   };
 }
 

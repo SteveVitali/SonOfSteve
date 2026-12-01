@@ -310,6 +310,8 @@ describe("factExtractor", () => {
         embedding_text: "Old content",
       };
       mockFindMemory.mockResolvedValue(existingMemory as any);
+      // The target must be among the candidates the LLM was shown.
+      mockSearchMemoryTable.mockResolvedValue([{ id: "existing-mem", _distance: 0 }] as never);
 
       const llmResponse = {
         operations: [
@@ -350,7 +352,8 @@ describe("factExtractor", () => {
       const episode = makeEpisode();
       mockFindEpisode.mockResolvedValue(episode);
       mockListEpisodes.mockResolvedValue({ episodes: [], total: 0 });
-      mockSearchMemoryTable.mockResolvedValue([]);
+      mockSearchMemoryTable.mockResolvedValue([{ id: "old-mem", _distance: 0 }] as never);
+      mockFindMemory.mockResolvedValue({ memory_id: "old-mem", owner: "test-owner" } as never);
       mockInvalidateMemory.mockResolvedValue({} as any);
       mockUpdateExtractionStatus.mockResolvedValue(null);
 
@@ -387,6 +390,74 @@ describe("factExtractor", () => {
       expect(result.extracted).toBe(1);
       expect(result.deleted).toBe(1);
       expect(mockInvalidateMemory).toHaveBeenCalledWith("old-mem");
+    });
+
+    it("ignores UPDATE/DELETE on memories the LLM wasn't shown or another owner's", async () => {
+      const episode = makeEpisode();
+      mockFindEpisode.mockResolvedValue(episode);
+      mockListEpisodes.mockResolvedValue({ episodes: [], total: 0 });
+      // One candidate, but it belongs to someone else.
+      mockSearchMemoryTable.mockResolvedValue([{ id: "foreign-mem", _distance: 0 }] as never);
+      mockFindMemory.mockResolvedValue({
+        memory_id: "foreign-mem",
+        owner: "someone-else",
+      } as never);
+      mockUpdateMemory.mockClear();
+      mockInvalidateMemory.mockClear();
+      mockUpdateExtractionStatus.mockResolvedValue(null);
+
+      const llmResponse = {
+        operations: [
+          {
+            content: "x",
+            importance: 0.5,
+            keywords: [],
+            tags: [],
+            operation: "DELETE",
+            target_memory_id: "not-a-candidate",
+            updated_content: null,
+            reason: "injected",
+          },
+          {
+            content: "x",
+            importance: 0.5,
+            keywords: [],
+            tags: [],
+            operation: "UPDATE",
+            target_memory_id: "foreign-mem",
+            updated_content: "overwrite",
+            reason: "injected",
+          },
+          {
+            content: "x",
+            importance: 0.5,
+            keywords: [],
+            tags: [],
+            operation: "DELETE",
+            target_memory_id: null,
+            updated_content: null,
+            reason: "missing",
+          },
+        ],
+      };
+      mockCreateMemoryLLMClient.mockReturnValue({
+        chat: vi.fn().mockResolvedValue({
+          content: JSON.stringify(llmResponse),
+          model: "m",
+          prompt_tokens: 1,
+          completion_tokens: 1,
+          duration_ms: 1,
+          tool_calls: [],
+        }),
+        chatWithTools: vi.fn(),
+        toAuditRecord: vi.fn(),
+        config: {} as never,
+      });
+
+      const result = await extractFactsFromEpisode("ep-test-1", config);
+      expect(result.skipped).toBe(3);
+      expect(mockUpdateMemory).not.toHaveBeenCalled();
+      expect(mockInvalidateMemory).not.toHaveBeenCalled();
     });
 
     it("handles NOOP operations", async () => {
@@ -434,7 +505,8 @@ describe("factExtractor", () => {
       const episode = makeEpisode();
       mockFindEpisode.mockResolvedValue(episode);
       mockListEpisodes.mockResolvedValue({ episodes: [], total: 0 });
-      mockSearchMemoryTable.mockResolvedValue([]);
+      mockSearchMemoryTable.mockResolvedValue([{ id: "old-mem", _distance: 0 }] as never);
+      mockFindMemory.mockResolvedValue({ memory_id: "old-mem", owner: "test-owner" } as never);
       mockInsertMemory.mockResolvedValue({} as any);
       mockInvalidateMemory.mockResolvedValue({} as any);
       mockUpdateExtractionStatus.mockResolvedValue(null);
