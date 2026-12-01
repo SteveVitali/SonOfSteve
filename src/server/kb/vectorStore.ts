@@ -18,6 +18,11 @@ function tableName(kbId: string): string {
   return `kb_${kbId.replace(/-/g, "_")}`;
 }
 
+/** SQL predicate selecting every row of one document. */
+function sourceFileFilter(sourceFile: string): string {
+  return `source_file = '${sourceFile.replace(/'/g, "''")}'`;
+}
+
 /**
  * Initialize the vector store connection.
  * Call once at server startup.
@@ -95,6 +100,8 @@ export async function createKBTable(kbId: string, records: VectorRecord[]): Prom
 
 /**
  * Add records to an existing KB table.
+ * Plain append: callers must supply fresh ids (used for RAPTOR summary nodes).
+ * Document ingestion goes through replaceDocumentInKBTable instead.
  */
 export async function addToKBTable(kbId: string, records: VectorRecord[]): Promise<void> {
   if (records.length === 0) return;
@@ -113,6 +120,53 @@ export async function addToKBTable(kbId: string, records: VectorRecord[]): Promi
   const table = await conn.openTable(name);
   await table.add(records);
   log.info("Records added to KB table", { kbId, records: records.length });
+}
+
+/**
+ * Replace every row of one document (`source_file`) with `records` in a single
+ * LanceDB commit.
+ *
+ * Uses `mergeInsert` keyed on `id`: matching ids are updated in place (so a
+ * retried write never duplicates rows), new ids are inserted, and any other
+ * existing rows for this `source_file` are deleted. Re-uploading a document
+ * therefore swaps its chunks atomically instead of appending a second copy.
+ */
+export async function replaceDocumentInKBTable(
+  kbId: string,
+  sourceFile: string,
+  records: VectorRecord[],
+): Promise<void> {
+  const conn = getDb();
+  const name = tableName(kbId);
+  const filter = sourceFileFilter(sourceFile);
+
+  const existing = await conn.tableNames();
+  if (!existing.includes(name)) {
+    if (records.length === 0) return;
+    try {
+      await conn.createTable(name, records);
+      log.info("KB table created (via replace)", { kbId, sourceFile, records: records.length });
+      return;
+    } catch (err) {
+      // A concurrent upload may have created the table first; fall through to merge.
+      if (!/already exists/i.test((err as Error).message)) throw err;
+    }
+  }
+
+  const table = await conn.openTable(name);
+  if (records.length === 0) {
+    await table.delete(filter);
+    log.info("Document rows cleared from KB table", { kbId, sourceFile });
+    return;
+  }
+
+  await table
+    .mergeInsert("id")
+    .whenMatchedUpdateAll()
+    .whenNotMatchedInsertAll()
+    .whenNotMatchedBySourceDelete({ where: filter })
+    .execute(records);
+  log.info("Document rows replaced in KB table", { kbId, sourceFile, records: records.length });
 }
 
 /**
@@ -177,7 +231,7 @@ export async function deleteDocumentFromKBTable(kbId: string, sourceFile: string
   if (!existing.includes(name)) return;
 
   const table = await conn.openTable(name);
-  await table.delete(`source_file = '${sourceFile.replace(/'/g, "''")}'`);
+  await table.delete(sourceFileFilter(sourceFile));
   log.info("Document deleted from KB table", { kbId, sourceFile });
 }
 
@@ -220,7 +274,7 @@ export async function countDocumentRows(kbId: string, sourceFile: string): Promi
   if (!existing.includes(name)) return 0;
 
   const table = await conn.openTable(name);
-  return table.countRows(`source_file = '${sourceFile.replace(/'/g, "''")}'`);
+  return table.countRows(sourceFileFilter(sourceFile));
 }
 
 export interface ChunkRecord {
@@ -249,7 +303,7 @@ export async function listDocumentChunks(
   if (!existing.includes(name)) return { chunks: [], total: 0 };
 
   const table = await conn.openTable(name);
-  const filter = `source_file = '${sourceFile.replace(/'/g, "''")}'`;
+  const filter = sourceFileFilter(sourceFile);
 
   const total = await table.countRows(filter);
 

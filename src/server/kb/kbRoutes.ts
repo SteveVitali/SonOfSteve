@@ -4,7 +4,6 @@
  */
 
 import { type Request, type Response, Router } from "express";
-import multer from "multer";
 import type { KBScope } from "../../shared/kbTypes.js";
 import { createLogger } from "../../shared/logger.js";
 import type { ResearchStrategy } from "../../shared/researchTypes.js";
@@ -16,6 +15,7 @@ import {
   hasFTSIndex,
   rebuildFTSIndex,
 } from "./ftsStore.js";
+import { removeStagedFiles } from "./ingestion.js";
 import {
   createKnowledgeBase,
   deleteKnowledgeBase,
@@ -34,6 +34,7 @@ import {
 import { getBatchRaptorStatus, getRaptorStatus } from "./raptor/raptorRepo.js";
 import { buildRaptorTree } from "./raptor/treeBuilder.js";
 import { findResearchSession, listResearchSessions } from "./research/auditRepo.js";
+import { createKBUploadMiddleware, stagedFilesFromRequest } from "./uploadMiddleware.js";
 import {
   getActiveUploadsForKB,
   getAllActiveUploads,
@@ -48,17 +49,20 @@ function pstr(v: unknown): string {
   return typeof v === "string" ? v : String(v ?? "");
 }
 
-// Configure multer for file uploads — store in memory
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 100 * 1024 * 1024 }, // 100MB per file
-});
+export interface KBWebRoutesOptions {
+  /** Override where uploads are staged on disk (tests). */
+  uploadStagingDir?: string;
+}
 
 /**
  * Web-facing KB routes (mounted at /api/web/kb).
  */
-export function createKBWebRoutes(): Router {
+export function createKBWebRoutes(options: KBWebRoutesOptions = {}): Router {
   const router = Router();
+
+  // Uploads stream to disk under size/count limits (SOS_KB_MAX_UPLOAD_MB,
+  // SOS_KB_MAX_FILES_PER_UPLOAD) instead of being buffered in memory.
+  const upload = createKBUploadMiddleware({ stagingDir: options.uploadStagingDir });
 
   // POST /api/web/kb/search — cross-KB search with routing metadata (playground)
   router.post("/search", async (req: Request, res: Response) => {
@@ -215,26 +219,26 @@ export function createKBWebRoutes(): Router {
   // Creates a durable upload job and processes files in the background.
   // Streams NDJSON progress events when Accept: text/x-ndjson is requested;
   // otherwise returns the job immediately.
-  router.post("/:id/ingest", upload.array("files", 500), async (req: Request, res: Response) => {
+  router.post("/:id/ingest", upload, async (req: Request, res: Response) => {
+    // Staged files belong to this handler until ingestIntoKBWithJob takes
+    // ownership (it removes them when its job finishes or fails to start).
+    const files = stagedFilesFromRequest(req);
+    let handedOff = false;
     try {
       const kbId = pstr(req.params.id);
       const kb = await getKnowledgeBase(kbId);
       if (!kb) {
+        await removeStagedFiles(files);
         res.status(404).json({ error: "Knowledge base not found" });
         return;
       }
 
-      const multerFiles = (req.files as Express.Multer.File[]) || [];
-      if (multerFiles.length === 0) {
+      if (files.length === 0) {
         res.status(400).json({ error: "No files provided" });
         return;
       }
 
-      const files = multerFiles.map((f) => ({
-        filename: f.originalname,
-        buffer: f.buffer,
-      }));
-
+      handedOff = true;
       const wantsStream = req.headers.accept?.includes("text/x-ndjson");
 
       if (wantsStream) {
@@ -280,6 +284,7 @@ export function createKBWebRoutes(): Router {
       }
     } catch (err: any) {
       log.error("Ingest error", { error: err.message });
+      if (!handedOff) await removeStagedFiles(files);
       if (!res.headersSent) {
         res.status(500).json({ error: err.message });
       } else {

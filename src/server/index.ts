@@ -174,23 +174,29 @@ async function main() {
     try {
       const llmProvider = createLLMProvider({
         provider: config.llmProvider,
-        model: config.llmModel,
+        model: getModelRegistry().routing.model,
         apiKey: config.llmApiKey,
         baseUrl: config.llmBaseUrl || undefined,
       });
-      initMessageRouter(llmProvider, config.llmModel);
-      initTitleGenerator(llmProvider, config.llmModel);
-      initChatTitleGenerator(llmProvider, config.llmModel);
+      // Models are resolved per call from the model registry, so edits in the
+      // web UI (model-config.yaml) apply without a restart.
+      initMessageRouter(llmProvider);
+      initTitleGenerator(llmProvider);
+      initChatTitleGenerator(llmProvider);
       initExecutorLLM(llmProvider);
+      log.info("Routing LLM ready", {
+        provider: config.llmProvider,
+        model: getModelRegistry().routing.model,
+      });
     } catch (err: unknown) {
-      log.warn(
-        "Failed to initialize LLM provider — message routing will treat all mentions as jobs",
-        { error: (err as Error).message },
+      log.error(
+        "Failed to initialize the routing LLM: Slack/Discord mentions and web chat won't get replies",
+        { error: (err as Error).message, provider: config.llmProvider },
       );
     }
   } else {
     log.warn(
-      "No LLM API key configured (SOS_LLM_API_KEY / ANTHROPIC_API_KEY) — message routing disabled",
+      "No LLM API key configured (ANTHROPIC_API_KEY, or SOS_LLM_API_KEY for a gateway): Slack/Discord mentions and web chat won't get replies",
     );
   }
 

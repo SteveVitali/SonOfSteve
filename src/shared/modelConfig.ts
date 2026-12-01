@@ -4,16 +4,24 @@
  * This is the **single source of truth** for which LLM model is used for each
  * function in the application. Models are resolved in this precedence order:
  *
- *   1. model-config.yaml file override  (highest priority)
+ *   1. model-config.yaml file override  (highest priority; the web UI edits it)
  *   2. Environment variable override
  *   3. Hardcoded default / inheritance
+ *
+ * When a file override and an env var disagree, a warning is logged once.
+ *
+ * Defaults are reachable with each role's default endpoint: routing and titles
+ * run on the main LLM provider (Anthropic direct by default, so Claude IDs);
+ * research, memory and context use the OpenAI-compatible endpoint
+ * (api.openai.com unless their *_BASE_URL is set), so they default to an
+ * OpenAI model. Point those roles at a LiteLLM or other gateway to use Claude.
  *
  * ┌──────────────────────┬──────────────────────────────┬──────────────────────────────────┐
  * │ Role                 │ Default model                │ Env override                     │
  * ├──────────────────────┼──────────────────────────────┼──────────────────────────────────┤
- * │ routing              │ claude-opus-4.5              │ SOS_LLM_MODEL                    │
+ * │ routing              │ claude-sonnet-5-5            │ SOS_LLM_MODEL                    │
  * │ titleGeneration      │ (inherits routing)           │ SOS_TITLE_MODEL                  │
- * │ research             │ claude-opus-4.5              │ SOS_RESEARCH_LLM_MODEL           │
+ * │ research             │ gpt-4.1-mini                 │ SOS_RESEARCH_LLM_MODEL           │
  * │ raptorSummarization  │ (inherits research)          │ SOS_RAPTOR_MODEL                 │
  * │ embedding            │ text-embedding-3-small       │ SOS_EMBEDDING_MODEL              │
  * │ imageGeneration      │ gpt-image-1                  │ SOS_IMAGE_MODEL                  │
@@ -77,8 +85,9 @@ export interface ResolvedProviderSettings {
 
 // ─── Defaults ───────────────────────────────────────────────────
 
-const DEFAULT_ROUTING_MODEL = "claude-opus-4.5";
-const DEFAULT_RESEARCH_MODEL = "claude-opus-4.5";
+/** Claude model IDs use hyphens ("claude-sonnet-5-5"); dotted names are LiteLLM aliases. */
+const DEFAULT_ROUTING_MODEL = "claude-sonnet-5-5";
+const DEFAULT_RESEARCH_MODEL = "gpt-4.1-mini";
 const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
 const DEFAULT_IMAGE_MODEL = "gpt-image-1";
 const DEFAULT_MEMORY_MODEL = "gpt-4.1-mini";
@@ -344,6 +353,7 @@ function resolveRole(
 ): ModelRole {
   const envVal = process.env[envVar] || undefined;
   const fileVal = cachedOverrides[roleName];
+  if (fileVal && envVal && fileVal !== envVal) warnConflictOnce(roleName, envVar, fileVal, envVal);
 
   let model: string;
   let source: ModelRole["source"];
@@ -367,6 +377,23 @@ function resolveRole(
     envOverride: envVal,
     source,
   };
+}
+
+const warnedConflicts = new Set<string>();
+
+/** Log (once per role/value pair) when model-config.yaml silently beats an env var. */
+function warnConflictOnce(role: string, envVar: string, fileVal: string, envVal: string): void {
+  const key = `${role}|${fileVal}|${envVal}`;
+  if (warnedConflicts.has(key)) return;
+  warnedConflicts.add(key);
+  log.warn("model-config.yaml overrides an env var", {
+    role,
+    env_var: envVar,
+    env_value: envVal,
+    file_value: fileVal,
+    effective: fileVal,
+    hint: `Remove "${role}" from model-config.yaml (or edit it in the web UI) to use ${envVar}`,
+  });
 }
 
 /**

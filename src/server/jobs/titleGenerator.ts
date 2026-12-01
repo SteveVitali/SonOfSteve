@@ -6,12 +6,14 @@ import { updateJobFields } from "./jobRepo.js";
 const log = createLogger("server:titleGenerator");
 
 let provider: LLMProvider | null = null;
-let configuredModel = getModelForRole("titleGeneration");
+/** Fixed model (tests); otherwise resolved per call so UI edits apply live. */
+let modelOverride: string | undefined;
+const currentModel = () => modelOverride || getModelForRole("titleGeneration");
 
-export function initTitleGenerator(llmProvider: LLMProvider, model: string) {
+export function initTitleGenerator(llmProvider: LLMProvider, model?: string) {
   provider = llmProvider;
-  configuredModel = model;
-  log.info("Title generator initialized", { model });
+  modelOverride = model;
+  log.info("Title generator initialized", { model: currentModel() });
 }
 
 const SYSTEM_PROMPT = `You generate very short titles for coding tasks. Given a task description, produce a concise title (max 10 words). The title should capture the essence of the task — what is being built, fixed, or changed. Do NOT include quotes around the title. Output ONLY the title, nothing else.`;
@@ -24,7 +26,7 @@ export async function generateTitle(taskId: string, taskText: string): Promise<v
 
   try {
     const response = await provider.chat({
-      model: configuredModel,
+      model: currentModel(),
       maxTokens: 60,
       system: SYSTEM_PROMPT,
       tools: [],

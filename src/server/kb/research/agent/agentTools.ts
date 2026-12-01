@@ -7,7 +7,7 @@ import { createLogger } from "../../../../shared/logger.js";
 import type { ResearchConfig } from "../../../../shared/researchTypes.js";
 import { getEmbeddingProvider } from "../../embeddings.js";
 import { searchFTS } from "../../ftsStore.js";
-import { hybridSearch } from "../../hybridSearch.js";
+import { compareByFusedScore, hybridSearch } from "../../hybridSearch.js";
 import { listEnabledKBsByScope } from "../../kbRepo.js";
 import { distanceToSimilarity, searchSingleKB } from "../../kbService.js";
 import { searchKBTable } from "../../vectorStore.js";
@@ -224,7 +224,8 @@ async function executeSearchKB(
     }
   }
 
-  allResults.sort((a, b) => b.score - a.score);
+  // Hybrid results: rank by RRF fusion score, not raw score (BM25 vs similarity)
+  allResults.sort(compareByFusedScore);
   const topResults = allResults.slice(0, ctx.config.max_chunks_per_query);
 
   if (topResults.length === 0) {
@@ -488,7 +489,8 @@ async function executeGenerateHyde(
       }
     }
 
-    allResults.sort((a, b) => b.score - a.score);
+    // Hybrid results: rank by RRF fusion score, not raw score (BM25 vs similarity)
+    allResults.sort(compareByFusedScore);
     const topResults = allResults.slice(0, ctx.config.max_chunks_per_query);
 
     if (topResults.length === 0) {

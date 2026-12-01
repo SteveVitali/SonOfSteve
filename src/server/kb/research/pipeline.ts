@@ -19,6 +19,7 @@ import type {
   ResearchStreamEvent,
 } from "../../../shared/researchTypes.js";
 import { getEmbeddingProvider } from "../embeddings.js";
+import { compareByFusedScore } from "../hybridSearch.js";
 import { runResearchAgent } from "./agent/agentLoop.js";
 import { AuditEmitter } from "./auditLog.js";
 import { saveResearchSession } from "./auditRepo.js";
@@ -143,8 +144,9 @@ export async function runResearchPipeline(
         }
       }
 
-      // Re-sort accumulated chunks by score
-      allAccumulatedChunks.sort((a, b) => b.score - a.score);
+      // Re-sort accumulated chunks by retrieval rank (RRF fusion score) before
+      // picking which ones the evaluator sees; raw scores are not comparable.
+      allAccumulatedChunks.sort(compareByFusedScore);
 
       // Stage 4: Evaluation
       checkBudget(audit.getSession(), config);

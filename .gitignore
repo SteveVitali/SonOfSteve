@@ -33,3 +33,6 @@ coverage/
 .sos-lock
 repo-registry.yaml
 
+
+# Runtime model overrides written by the web UI (see model-config.example.yaml)
+model-config.yaml
