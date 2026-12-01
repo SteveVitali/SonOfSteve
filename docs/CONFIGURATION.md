@@ -42,6 +42,7 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `WEB_BASIC_AUTH_USER` | No | Optional HTTP Basic auth for the web UI, **in addition to** the web token. Set both or neither: a half-set pair stops the server at startup |
 | `WEB_BASIC_AUTH_PASS` | No | See `WEB_BASIC_AUTH_USER` |
 | `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
+| `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
 
 ## GitHub Hub (Sync Engine)
 

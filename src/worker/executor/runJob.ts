@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createLogger } from "../../shared/logger.js";
 import { computeTokenCost } from "../../shared/modelPricing.js";
 import { slugify } from "../../shared/slug.js";
@@ -32,10 +32,11 @@ function runLocalChecks(
   const results: string[] = [];
   let allOk = true;
 
-  // Lint
-  if (commands.lint) {
+  // Lint (argv arrays from the repo registry, run without a shell)
+  if (commands.lint && commands.lint.length > 0) {
     try {
-      const out = execSync(commands.lint.join(" "), {
+      const [lintBin, ...lintArgs] = commands.lint;
+      const out = execFileSync(lintBin, lintArgs, {
         cwd: worktreePath,
         encoding: "utf-8",
         timeout: 120_000,
@@ -51,9 +52,10 @@ function runLocalChecks(
 
   // Tests
   const testCmd = level === "full" ? commands.test_full : commands.test_fast;
-  if (testCmd) {
+  if (testCmd && testCmd.length > 0) {
     try {
-      const out = execSync(testCmd.join(" "), {
+      const [testBin, ...testArgs] = testCmd;
+      const out = execFileSync(testBin, testArgs, {
         cwd: worktreePath,
         encoding: "utf-8",
         timeout: 300_000,
