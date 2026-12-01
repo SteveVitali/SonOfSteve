@@ -81,7 +81,7 @@ The research pipeline uses a separate, typically cheaper LLM for its internal re
 | `SOS_RESEARCH_LLM_TEMPERATURE` | No (default: `0.0`) | Temperature for research LLM calls. `0.0` for deterministic reasoning. |
 | `SOS_RESEARCH_LLM_MAX_TOKENS` | No (default: `2048`) | Max output tokens per research LLM call. |
 
-The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls.
+The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls. Other `config_overrides` are limited to the stage toggles and budgets, clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); LLM calls made inside agent tools count toward the budget. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
 
 ## Model Configuration
 
@@ -129,6 +129,12 @@ The unified context assembly layer (`src/server/context/`) searches both Knowled
 | `SOS_CONTEXT_LLM_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the context reranker LLM |
 | `SOS_CONTEXT_LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL for the context reranker LLM API |
 
+Retrieved knowledge-base and memory text is always wrapped in a `<retrieved_context>` block labeled as data, not instructions, before it reaches an LLM.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SOS_JOB_KB_CONTEXT` | `false` | (Worker) add knowledge-base and memory context to coding-job prompts. Off by default, because retrieved text can include documents, chat or PRs written by other people |
+
 The reranker model can also be overridden via `model-config.yaml`:
 
 ```yaml
@@ -137,7 +143,9 @@ context: gpt-4.1-mini
 
 ## Memory System
 
-The persistent memory system learns from every interaction (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults.
+The persistent memory system learns from the owner's interactions (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults; settings saved in the web UI's Memory tab override them, are validated against these keys and types, and take effect immediately (including the on/off switch).
+
+Memory belongs to the owner. The web API derives the owner from server config (the Slack owner, else the Discord owner) and never from a request body; a request may only pick among the owner's own IDs. The fact extractor may update or invalidate only memories it was shown for that owner.
 
 | Variable | Default | Description |
 |---|---|---|
