@@ -1,5 +1,6 @@
 import { createLogger } from "../../shared/logger.js";
 import type { JobAttachment } from "../../shared/types.js";
+import { checkChatAccess, isTrustedUser, RATE_LIMITED_REPLY } from "../auth/chatAccess.js";
 import type { ServerConfig } from "../config.js";
 import { onInteractionComplete } from "../memory/index.js";
 import { executeCommand } from "./commandExecutor.js";
@@ -161,9 +162,25 @@ export function createAppMentionHandler(config: ServerConfig, slackPoster?: Slac
 
     const threadTs = event.thread_ts ?? event.ts;
 
+    // Channel allowlist, rate limit, and whether this sender is trusted.
+    const owner = config.slackJobOwner;
+    const access = checkChatAccess({
+      userId: event.user,
+      ownerId: owner,
+      channelId: event.channel,
+    });
+    if (!access.ok) {
+      log.info("Ignoring mention", { reason: access.reason, user: event.user, event_id: eventId });
+      return { reply: access.reason === "rate_limited" ? RATE_LIMITED_REPLY : "" };
+    }
+    const { trusted } = access;
+    const isOwner = owner !== "" && event.user === owner;
+    const trustedUser = (userId: string) => isTrustedUser(userId, owner);
+
     const ctx = {
       userId: event.user,
-      ownerId: config.slackJobOwner,
+      ownerId: owner,
+      trusted,
       source: "slack" as const,
       eventId,
       slack: {
@@ -187,14 +204,17 @@ export function createAppMentionHandler(config: ServerConfig, slackPoster?: Slac
       );
       if (messages.length > 0) threadMessages = messages;
 
-      // Download files from thread, newest-first, up to budget
-      const downloaded = await downloadThreadAttachments(
-        slackPoster,
-        rawMessages,
-        config.maxAttachmentSizeMb,
-      );
-      if (downloaded.length > 0) attachments = downloaded;
-    } else if (event.files && event.files.length > 0 && slackPoster) {
+      // Download files from thread, newest-first, up to budget (only for
+      // trusted senders: nobody else can create the jobs they're for)
+      if (trusted) {
+        const downloaded = await downloadThreadAttachments(
+          slackPoster,
+          rawMessages,
+          config.maxAttachmentSizeMb,
+        );
+        if (downloaded.length > 0) attachments = downloaded;
+      }
+    } else if (trusted && event.files && event.files.length > 0 && slackPoster) {
       // Top-level message with files — build a synthetic message list
       const eventFiles: SlackFileInfo[] = event.files
         .filter((f) => f.url_private)
@@ -220,22 +240,27 @@ export function createAppMentionHandler(config: ServerConfig, slackPoster?: Slac
 
     try {
       // Route through LLM to classify intent and generate response
-      const action = await routeMessage(cleanText, event.user, threadMessages, attachments);
+      const action = await routeMessage(cleanText, event.user, threadMessages, attachments, {
+        trusted,
+        isTrustedUser: trustedUser,
+      });
       log.info("Routed action", { command: action.command, event_id: eventId });
 
       if (action.command === "no_op") {
         log.info("LLM chose no_op", { reason: action.args.reason, event_id: eventId });
-        onInteractionComplete({
-          owner: config.slackJobOwner,
-          source: "slack",
-          sourceRef: { channel_id: event.channel, thread_ts: threadTs },
-          userMessage: cleanText,
-          routedAction: "no_op",
-          actionArgs: action.args,
-          responseSummary: "",
-        }).catch((err) =>
-          log.warn("Memory episode recording failed", { error: (err as Error).message }),
-        );
+        // Memory belongs to the owner: only the owner's own messages are recorded.
+        if (isOwner)
+          onInteractionComplete({
+            owner: config.slackJobOwner,
+            source: "slack",
+            sourceRef: { channel_id: event.channel, thread_ts: threadTs },
+            userMessage: cleanText,
+            routedAction: "no_op",
+            actionArgs: action.args,
+            responseSummary: "",
+          }).catch((err) =>
+            log.warn("Memory episode recording failed", { error: (err as Error).message }),
+          );
         return { reply: "" };
       }
 
@@ -243,24 +268,27 @@ export function createAppMentionHandler(config: ServerConfig, slackPoster?: Slac
       const result = await executeCommand(action, {
         ...ctx,
         attachments,
+        untrustedThreadContext:
+          threadMessages?.some((m) => !m.isBot && !trustedUser(m.user)) ?? false,
         githubUsername: config.githubUsername || undefined,
         githubOrg: config.githubOrg || undefined,
         githubTeamSlug: config.githubTeamSlug || undefined,
       });
       log.info("Command executed", { action: result.actionTaken, event_id: eventId });
 
-      onInteractionComplete({
-        owner: config.slackJobOwner,
-        source: "slack",
-        sourceRef: { channel_id: event.channel, thread_ts: threadTs },
-        userMessage: cleanText,
-        routedAction: action.command,
-        actionArgs: action.args,
-        responseSummary: result.reply.slice(0, 500),
-        taskId: result.taskId,
-      }).catch((err) =>
-        log.warn("Memory episode recording failed", { error: (err as Error).message }),
-      );
+      if (isOwner)
+        onInteractionComplete({
+          owner: config.slackJobOwner,
+          source: "slack",
+          sourceRef: { channel_id: event.channel, thread_ts: threadTs },
+          userMessage: cleanText,
+          routedAction: action.command,
+          actionArgs: action.args,
+          responseSummary: result.reply.slice(0, 500),
+          taskId: result.taskId,
+        }).catch((err) =>
+          log.warn("Memory episode recording failed", { error: (err as Error).message }),
+        );
 
       return { reply: result.reply, images: result.images };
     } catch (err: unknown) {

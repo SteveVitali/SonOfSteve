@@ -377,6 +377,18 @@ function ActionEditor({ action, onChange }: { action: any; onChange: (updated: a
           onChange={(e) => update("routing_hint", e.target.value)}
         />
       </div>
+      <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12 }}>
+        <input
+          type="checkbox"
+          checked={action?.owner_only ?? action?.execution?.type !== "reply"}
+          onChange={(e) => update("owner_only", e.target.checked)}
+        />
+        <span>
+          <b>Owner only</b>: only the owner and users in <code>SOS_ALLOWED_USERS</code> can trigger
+          this from Slack or Discord; everyone else won't see it. On by default for everything
+          except plain replies.
+        </span>
+      </label>
       <div style={css.field}>
         <ParameterListEditor
           parameters={action?.parameters || {}}
