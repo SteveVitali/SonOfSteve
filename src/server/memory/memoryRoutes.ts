@@ -13,10 +13,10 @@ import type {
 } from "../../shared/memoryTypes.js";
 import type { ServerConfig } from "../config.js";
 import { getEmbeddingProvider } from "../kb/embeddings.js";
-import { getDb } from "../mongo.js";
 import { countEpisodes, findEpisode, listEpisodes } from "./episodeRepo.js";
-import { loadMemoryConfig } from "./memoryConfig.js";
+import { loadEffectiveMemoryConfig, saveMemoryConfigOverrides } from "./memoryConfigStore.js";
 import { addToMemoryFTS, deleteFromMemoryFTS } from "./memoryFtsStore.js";
+import { ownerIds, resolveRequestedOwner } from "./memoryOwner.js";
 import {
   countMemoriesByType,
   findMemoriesByEpisode,
@@ -26,73 +26,61 @@ import {
   updateMemory,
 } from "./memoryRepo.js";
 import { searchMemories } from "./memorySearch.js";
+import { applyMemoryConfig } from "./memoryService.js";
 import { buildEmbeddingText } from "./memoryUtils.js";
 import { addToMemoryTable } from "./memoryVectorStore.js";
 import { runReflection } from "./pipelines/reflectionEngine.js";
 
 const log = createLogger("server:memory:routes");
 
-/** Memory config collection name in MongoDB for persisted overrides. */
-const MEMORY_CONFIG_COLLECTION = "memory_config";
-
 function pstr(v: unknown): string {
   return typeof v === "string" ? v : String(v ?? "");
 }
 
 /**
- * Load memory config, merging persisted overrides from MongoDB.
- */
-async function getEffectiveConfig(): Promise<MemoryConfig> {
-  const base = loadMemoryConfig();
-  try {
-    const col = getDb().collection(MEMORY_CONFIG_COLLECTION);
-    const doc = await col.findOne({ _id: "config" as any });
-    if (doc) {
-      const { _id, ...overrides } = doc;
-      return { ...base, ...overrides } as MemoryConfig;
-    }
-  } catch {
-    // Fall through to base config if DB read fails
-  }
-  return base;
-}
-
-/**
- * Persist partial config overrides to MongoDB.
- */
-async function persistConfigOverrides(overrides: Partial<MemoryConfig>): Promise<MemoryConfig> {
-  const col = getDb().collection(MEMORY_CONFIG_COLLECTION);
-  await col.updateOne({ _id: "config" as any }, { $set: overrides }, { upsert: true });
-  return getEffectiveConfig();
-}
-
-/**
  * Web-facing memory routes (mounted at /api/web/memory).
  */
-export function createMemoryRoutes(_config: ServerConfig): Router {
+export function createMemoryRoutes(serverConfig: ServerConfig): Router {
   const router = Router();
+  const owners = ownerIds(serverConfig);
+  const isOwners = (owner: string) => owners.includes(owner);
+
+  /** Owner for this request (from server config; a request may only pick among the owner's IDs). */
+  function ownerFor(req: Request, res: Response, requested: unknown): string | null {
+    const owner = resolveRequestedOwner(requested, serverConfig);
+    if (!owner) res.status(400).json({ error: "Unknown owner" });
+    return owner;
+  }
 
   // GET /api/web/memory/stats → MemoryStats
-  router.get("/stats", async (_req: Request, res: Response) => {
+  router.get("/stats", async (req: Request, res: Response) => {
     try {
-      const memoriesByType = await countMemoriesByType();
-      const totalEpisodes = await countEpisodes();
+      const owner = ownerFor(req, res, req.query.owner);
+      if (!owner) return;
+      const memoriesByType = await countMemoriesByType(owner);
+      const totalEpisodes = await countEpisodes(owner);
 
-      const { total: totalMemories } = await listMemories({ include_invalidated: true, limit: 0 });
+      const { total: totalMemories } = await listMemories({
+        owner,
+        include_invalidated: true,
+        limit: 0,
+      });
       const { total: activeMemories } = await listMemories({
+        owner,
         include_invalidated: false,
         limit: 0,
       });
       const invalidatedMemories = totalMemories - activeMemories;
 
       // Get last extraction and reflection timestamps from most recent episodes/reflections
-      const { episodes: recentEpisodes } = await listEpisodes({ limit: 1 });
+      const { episodes: recentEpisodes } = await listEpisodes({ owner, limit: 1 });
       const lastExtractionAt =
         recentEpisodes.length > 0 && recentEpisodes[0].extraction_status === "extracted"
           ? recentEpisodes[0].timestamp
           : undefined;
 
       const { memories: recentReflections } = await listMemories({
+        owner,
         memory_type: "reflection",
         limit: 1,
       });
@@ -121,8 +109,11 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
       const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const tag = req.query.tag ? pstr(req.query.tag) : undefined;
+      const owner = ownerFor(req, res, req.query.owner);
+      if (!owner) return;
 
       const result = await listMemories({
+        owner,
         memory_type: memoryType,
         tags: tag ? [tag] : undefined,
         limit,
@@ -141,7 +132,7 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
     try {
       const memoryId = pstr(req.params.memory_id);
       const memory = await findMemory(memoryId);
-      if (!memory) {
+      if (!memory || !isOwners(memory.owner)) {
         res.status(404).json({ error: "Memory not found" });
         return;
       }
@@ -151,7 +142,7 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
       if (memory.linked_memory_ids.length > 0) {
         const linkPromises = memory.linked_memory_ids.map((id) => findMemory(id));
         const results = await Promise.all(linkPromises);
-        linked = results.filter((m): m is MemoryNote => m !== null);
+        linked = results.filter((m): m is MemoryNote => m !== null && isOwners(m.owner));
       }
 
       res.json({ memory, linked });
@@ -171,8 +162,10 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
         return;
       }
 
-      const config = await getEffectiveConfig();
-      const results = await searchMemories(body.query, body.owner ?? "global", config, {
+      const owner = ownerFor(req, res, body.owner);
+      if (!owner) return;
+      const config = await loadEffectiveMemoryConfig();
+      const results = await searchMemories(body.query, owner, config, {
         memory_types: body.memory_types,
         tags: body.tags,
         limit: body.limit,
@@ -189,8 +182,9 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
   // POST /api/web/memory/reflect → trigger reflection pipeline manually
   router.post("/reflect", async (req: Request, res: Response) => {
     try {
-      const owner = req.body?.owner || "global";
-      const config = await getEffectiveConfig();
+      const owner = ownerFor(req, res, req.body?.owner);
+      if (!owner) return;
+      const config = await loadEffectiveMemoryConfig();
 
       const result = await runReflection(owner, config);
       res.json({ result });
@@ -205,7 +199,7 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
     try {
       const memoryId = pstr(req.params.memory_id);
       const existing = await findMemory(memoryId);
-      if (!existing) {
+      if (!existing || !isOwners(existing.owner)) {
         res.status(404).json({ error: "Memory not found" });
         return;
       }
@@ -223,7 +217,7 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
     try {
       const memoryId = pstr(req.params.memory_id);
       const existing = await findMemory(memoryId);
-      if (!existing) {
+      if (!existing || !isOwners(existing.owner)) {
         res.status(404).json({ error: "Memory not found" });
         return;
       }
@@ -292,7 +286,8 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
   // GET /api/web/memory/profile → user profile MemoryNote
   router.get("/profile", async (req: Request, res: Response) => {
     try {
-      const owner = req.query.owner ? pstr(req.query.owner) : undefined;
+      const owner = ownerFor(req, res, req.query.owner);
+      if (!owner) return;
       const { memories } = await listMemories({
         owner,
         memory_type: "user_profile",
@@ -313,8 +308,11 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
       const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const routedAction = req.query.action ? pstr(req.query.action) : undefined;
+      const owner = ownerFor(req, res, req.query.owner);
+      if (!owner) return;
 
       const result = await listEpisodes({
+        owner,
         routed_action: routedAction,
         limit,
         offset,
@@ -332,7 +330,7 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
     try {
       const episodeId = pstr(req.params.episode_id);
       const episode = await findEpisode(episodeId);
-      if (!episode) {
+      if (!episode || !isOwners(episode.owner)) {
         res.status(404).json({ error: "Episode not found" });
         return;
       }
@@ -350,7 +348,7 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
   // GET /api/web/memory/config → current MemoryConfig
   router.get("/config", async (_req: Request, res: Response) => {
     try {
-      const config = await getEffectiveConfig();
+      const config = await loadEffectiveMemoryConfig();
       res.json({ config });
     } catch (err: any) {
       log.error("Get memory config error", { error: err.message });
@@ -367,7 +365,10 @@ export function createMemoryRoutes(_config: ServerConfig): Router {
         return;
       }
 
-      const config = await persistConfigOverrides(updates);
+      // Validated against known keys/types, persisted, and applied live (so the
+      // UI's on/off switch takes effect without a restart).
+      const config = await saveMemoryConfigOverrides(updates);
+      await applyMemoryConfig(config);
       res.json({ config });
     } catch (err: any) {
       log.error("Update memory config error", { error: err.message });

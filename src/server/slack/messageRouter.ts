@@ -4,6 +4,7 @@ import { createLogger } from "../../shared/logger.js";
 import { getModelForRole } from "../../shared/modelConfig.js";
 import type { ResearchStrategy } from "../../shared/researchTypes.js";
 import type { JobAttachment } from "../../shared/types.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import { routingConfigForUser } from "../auth/chatAccess.js";
 import { assembleContext } from "../context/index.js";
 import { queryJobs } from "../jobs/jobService.js";
@@ -159,7 +160,9 @@ async function buildKBContext(userMessage: string, scopes: KBScope[]): Promise<s
 
     // Use research pipeline if strategy is configured
     if (researchStrategy) {
-      return buildResearchKBContext(userMessage, scopes, researchStrategy, maxChars);
+      return wrapUntrustedContext(
+        await buildResearchKBContext(userMessage, scopes, researchStrategy, maxChars),
+      );
     }
 
     // Fallback: basic vector search
@@ -167,6 +170,7 @@ async function buildKBContext(userMessage: string, scopes: KBScope[]): Promise<s
 
     if (context !== "(No knowledge base context available)") {
       log.info("KB context built for routing", { chars: context.length });
+      return wrapUntrustedContext(context);
     }
 
     return context;

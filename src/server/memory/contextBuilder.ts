@@ -7,6 +7,7 @@
 
 import { createLogger } from "../../shared/logger.js";
 import type { MemoryConfig, MemorySearchResult } from "../../shared/memoryTypes.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import { listMemories } from "./memoryRepo.js";
 import { searchMemories } from "./memorySearch.js";
 
@@ -81,7 +82,7 @@ export async function buildMemoryContext(
       tokens: totalTokens,
     });
 
-    return context;
+    return wrapUntrustedContext(context);
   } catch (err) {
     log.warn("Failed to build memory context", { error: (err as Error).message });
     return "";

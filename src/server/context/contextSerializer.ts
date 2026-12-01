@@ -12,6 +12,7 @@
  */
 
 import { createLogger } from "../../shared/logger.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import type { ContextItem } from "./contextTypes.js";
 
 const log = createLogger("server:context:serializer");
@@ -85,7 +86,8 @@ export function serializeContext(
     else memoryCount++;
   }
 
-  const context = blocks.join("\n\n");
+  // Delimited and labeled as data: retrieved text must not act as instructions.
+  const context = wrapUntrustedContext(blocks.join("\n\n"));
 
   log.debug("Context serialized", {
     items_total: items.length,

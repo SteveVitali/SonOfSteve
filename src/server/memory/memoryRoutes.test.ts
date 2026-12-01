@@ -300,12 +300,16 @@ describe("memoryRoutes", () => {
       expect(res.body.result.profile_updated).toBe(true);
     });
 
-    it("uses 'global' owner when not specified", async () => {
+    it("defaults to the configured owner, not a client-chosen one", async () => {
       const { runReflection } = await import("./pipelines/reflectionEngine.js");
 
       await request(app).post("/api/web/memory/reflect").send({}).expect(200);
+      expect(runReflection).toHaveBeenLastCalledWith("test-owner", expect.any(Object));
 
-      expect(runReflection).toHaveBeenCalledWith("global", expect.any(Object));
+      await request(app)
+        .post("/api/web/memory/reflect")
+        .send({ owner: "someone-else" })
+        .expect(400);
     });
   });
 
@@ -505,6 +509,44 @@ describe("memoryRoutes", () => {
       const res = await request(app).put("/api/web/memory/config").send([1, 2, 3]).expect(400);
 
       expect(res.body.error).toBe("Request body must be a partial MemoryConfig object");
+    });
+  });
+
+  // ─── Owner scoping ─────────────────────────────────────────
+  describe("owner scoping", () => {
+    it("lists and reads only the owner's memories and episodes", async () => {
+      await insertMemory(makeMemory({ memory_id: "mine", owner: "test-owner" }));
+      await insertMemory(makeMemory({ memory_id: "theirs", owner: "intruder" }));
+
+      const list = await request(app).get("/api/web/memory/memories").expect(200);
+      const ids = list.body.memories.map((m: MemoryNote) => m.memory_id);
+      expect(ids).toContain("mine");
+      expect(ids).not.toContain("theirs");
+
+      await request(app).get("/api/web/memory/memories/theirs").expect(404);
+      await request(app).delete("/api/web/memory/memories/theirs").expect(404);
+      await request(app).put("/api/web/memory/memories/theirs").send({ content: "x" }).expect(404);
+      await request(app).get("/api/web/memory/memories?owner=intruder").expect(400);
+    });
+
+    it("rejects searching another owner's memory", async () => {
+      await request(app)
+        .post("/api/web/memory/search")
+        .send({ query: "x", owner: "intruder" })
+        .expect(400);
+    });
+  });
+
+  // ─── Config validation ─────────────────────────────────────
+  describe("PUT /config validation", () => {
+    it("drops unknown and mistyped keys", async () => {
+      const res = await request(app)
+        .put("/api/web/memory/config")
+        .send({ retrieval_max_memories: 3, bogus_key: 1, enabled: "nope" })
+        .expect(200);
+      expect(res.body.config.retrieval_max_memories).toBe(3);
+      expect(res.body.config.bogus_key).toBeUndefined();
+      expect(typeof res.body.config.enabled).toBe("boolean");
     });
   });
 });

@@ -2,6 +2,7 @@ import type { Server as HttpServer, IncomingMessage } from "node:http";
 import { type WebSocket, WebSocketServer } from "ws";
 import { createLogger } from "../../shared/logger.js";
 import type { WorkerLogLine } from "../../shared/types.js";
+import { safeEqual } from "../auth/internalAuth.js";
 import { clearWorkerWs, pushLogLine, setWorkerWs } from "./workerRegistry.js";
 
 const log = createLogger("server:workerWs");
@@ -21,8 +22,8 @@ export function attachWorkerWs(httpServer: HttpServer, apiToken: string): void {
     }
 
     // Authenticate
-    const token = url.searchParams.get("token");
-    if (token !== apiToken) {
+    const token = url.searchParams.get("token") ?? "";
+    if (!safeEqual(token, apiToken)) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
       socket.destroy();
       return;

@@ -144,9 +144,25 @@ export async function extractFactsFromEpisode(
 
   // Execute each operation
   const extractedMemoryIds: string[] = [];
+  // The LLM may only UPDATE/DELETE memories it was shown (and that belong to
+  // this episode's owner); anything else is a hallucinated or injected ID.
+  const candidateIds = new Set(
+    existingMemories.filter((m) => m.owner === episode.owner).map((m) => m.memory_id),
+  );
 
   for (const op of operations) {
     try {
+      if (
+        (op.operation === "UPDATE" || op.operation === "DELETE") &&
+        (!op.target_memory_id || !candidateIds.has(op.target_memory_id))
+      ) {
+        log.warn("Ignoring operation on a memory outside the candidate set", {
+          operation: op.operation,
+          targetId: op.target_memory_id,
+        });
+        result.skipped++;
+        continue;
+      }
       switch (op.operation) {
         case "ADD": {
           const memoryId = await executeAdd(op, episode, config);

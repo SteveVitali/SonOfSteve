@@ -1,4 +1,5 @@
 import { createLogger } from "../../shared/logger.js";
+import { redactSecrets } from "../../shared/redact.js";
 import { assertSafeRef, gh, ghGraphql, parseGitHubPrUrl } from "./safeExec.js";
 
 const log = createLogger("worker:ghComments");
@@ -7,7 +8,33 @@ export interface ReviewComment {
   id: string;
   body: string;
   author: string;
+  /** GitHub's relationship of the author to the repo (OWNER, MEMBER, COLLABORATOR, …). */
+  authorAssociation: string;
   diffHunk: string;
+}
+
+/** Associations trusted to steer the agent by default. */
+const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+/**
+ * Keep only comments the agent should act on. By default that's comments from
+ * the repo's owner, org members and collaborators: anyone can comment on a
+ * public PR, and those comments become instructions to the agent.
+ * SOS_PR_COMMENT_AUTHORS=all restores the old behavior.
+ */
+export function filterTrustedThreads(
+  threads: ReviewThread[],
+  mode: string | undefined = process.env.SOS_PR_COMMENT_AUTHORS,
+): { threads: ReviewThread[]; droppedComments: number } {
+  if (mode === "all") return { threads, droppedComments: 0 };
+  let droppedComments = 0;
+  const kept: ReviewThread[] = [];
+  for (const t of threads) {
+    const comments = t.comments.filter((c) => TRUSTED_ASSOCIATIONS.has(c.authorAssociation));
+    droppedComments += t.comments.length - comments.length;
+    if (comments.length > 0) kept.push({ ...t, comments });
+  }
+  return { threads: kept, droppedComments };
 }
 
 export interface ReviewThread {
@@ -75,6 +102,7 @@ export function fetchUnresolvedThreads(prUrl: string): ReviewThread[] {
                   id
                   body
                   author { login }
+                  authorAssociation
                   diffHunk
                 }
               }
@@ -101,6 +129,7 @@ export function fetchUnresolvedThreads(prUrl: string): ReviewThread[] {
       id: c.id,
       body: c.body,
       author: c.author?.login || "unknown",
+      authorAssociation: c.authorAssociation || "NONE",
       diffHunk: c.diffHunk || "",
     }));
     if (comments.length === 0) continue;
@@ -168,9 +197,9 @@ export function createPullRequestReview(
     path: c.path,
     line: c.line,
     side: c.side || "RIGHT",
-    body: c.body.slice(0, 65_000),
+    body: redactSecrets(c.body).slice(0, 65_000),
   }));
-  const safeReviewBody = reviewBody.slice(0, 65_000);
+  const safeReviewBody = redactSecrets(reviewBody).slice(0, 65_000);
 
   // 3) Post the review via addPullRequestReview mutation
   const mutation = `
@@ -227,7 +256,7 @@ export function replyToThread(prUrl: string, thread: ReviewThread, body: string)
   `;
 
   try {
-    ghGraphql(mutation, { threadId: thread.id, body: body.slice(0, 65_000) });
+    ghGraphql(mutation, { threadId: thread.id, body: redactSecrets(body).slice(0, 65_000) });
     log.info("Replied to review thread", {
       threadId: thread.id,
       path: thread.path,

@@ -47,13 +47,33 @@ export async function runResearchAgent(
   const kbs = await listEnabledKBsByScope(scopes, owner);
   const systemPrompt = buildAgentSystemPrompt(query, kbs, config.max_iterations);
 
+  // Tools (e.g. relevance evaluation, HyDE) call the LLM too: count those
+  // calls against the same max_llm_calls budget.
+  let toolLLMCalls = 0;
+  const countingLLM = new Proxy(llm, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function") return value;
+      if (prop === "chat" || prop === "chatWithTools") {
+        return (...args: unknown[]) => {
+          toolLLMCalls++;
+          return value.apply(target, args);
+        };
+      }
+      return value.bind(target);
+    },
+  });
+
   const toolCtx: AgentToolContext = {
     scopes,
     config,
     accumulatedChunks: [],
     owner,
-    llm,
+    llm: countingLLM,
   };
+  // Counted directly: the audit only sees a step's calls once the step finishes.
+  let reasoningLLMCalls = 0;
+  const llmCallsUsed = () => reasoningLLMCalls + toolLLMCalls;
 
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
@@ -66,7 +86,7 @@ export async function runResearchAgent(
     for (let turn = 0; turn < config.max_iterations; turn++) {
       // Budget check
       const session = audit.getSession();
-      const llmCalls = session.steps.flatMap((s) => s.llm_calls).length;
+      const llmCalls = llmCallsUsed();
       const elapsed = Date.now() - session.created_at.getTime();
       if (llmCalls >= config.max_llm_calls || elapsed >= config.max_wall_time_ms) {
         log.warn("Agent budget exhausted", { turn, llmCalls, elapsed });
@@ -75,6 +95,7 @@ export async function runResearchAgent(
 
       // Ask LLM what to do next
       const stepRecorder = audit.startStep("reasoning", turn);
+      reasoningLLMCalls++;
       const response = await llm.chatWithTools(messages, AGENT_TOOL_DEFINITIONS);
 
       stepRecorder.recordLLMCall(
@@ -121,6 +142,17 @@ export async function runResearchAgent(
           tool: tc.function.name,
           args: parsedArgs,
         });
+
+        if (
+          llmCallsUsed() >= config.max_llm_calls ||
+          Date.now() - audit.getSession().created_at.getTime() >= config.max_wall_time_ms
+        ) {
+          log.warn("Agent budget exhausted before tool call", { tool: tc.function.name });
+          toolRecorder.recordOutput({ tool: tc.function.name, skipped: "budget_exhausted" });
+          toolRecorder.finish({ action: "skipped" });
+          shouldStop = true;
+          break;
+        }
 
         const { result, chunks } = await executeAgentTool(tc.function.name, parsedArgs, toolCtx);
 
