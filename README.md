@@ -71,7 +71,7 @@ The AI coding agent space is crowded. Here's where Son of Steve fits:
 | **Persistent memory** | ✅ (learns from interactions, user profiles) | ❌ | ❌ | ❌ | ❌ |
 | **Knowledge bases + RAG** | ✅ (hybrid search, RAPTOR, research agent) | ❌ | ❌ | ❌ | ❌ |
 | **Worktree pooling / build cache** | ✅ | ❌ (ephemeral runners) | ❌ | ❌ | ❌ |
-| **Custom CI providers** | Pluggable (GH Actions, Jenkins, …) | GitHub Actions only | Proprietary | N/A | N/A |
+| **Custom CI providers** | GitHub Actions (pluggable interface) | GitHub Actions only | Proprietary | N/A | N/A |
 | **Multi-repo registry** | ✅ | One repo per task | Varies | ❌ | One repo at a time |
 | **Code leaves your machine** | Never | Yes | Yes | Optional | Never |
 | **Cost model** | Your compute + LLM API | Per-seat + Actions minutes | Per-seat SaaS | Your compute | Your compute + LLM API |
@@ -251,7 +251,7 @@ Workers claim jobs atomically with a lease. Heartbeats extend the lease every 15
 
 ## Roadmap
 
-- **Jenkins CI provider** — complete the existing stub for Jenkins-based repos
+- **More CI providers** — Jenkins, CircleCI and others via the `CIProvider` interface (only GitHub Actions today)
 - **Human-in-the-loop approval** — full UI flow for the existing `WAITING_FOR_APPROVAL` status (show diff, approve/reject)
 - **Worker cancellation checks** — honor cancel requests mid-execution before expensive steps
 - **Cost budgets** — per-user/team spending limits based on the existing per-job cost tracking

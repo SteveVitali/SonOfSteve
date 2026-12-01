@@ -41,7 +41,8 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SOS_REPO_REGISTRY` | No | Path to `repo-registry.yaml` (also used by server for PR listing and registry editor) |
 | `WEB_BASIC_AUTH_USER` | No | Optional HTTP Basic auth for the web UI, **in addition to** the web token. Set both or neither: a half-set pair stops the server at startup |
 | `WEB_BASIC_AUTH_PASS` | No | See `WEB_BASIC_AUTH_USER` |
-| `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
+| `SOS_WORKER_PROCESSES` | No (default: 1) | Number of worker processes to auto-spawn on server startup; `0` disables. Keep it at 1 unless your repos are separate: worktree slots and repo locks are per-process |
+| `SOS_JOB_MAX_ATTEMPTS` | No (default: 3) | Times a job may be claimed. A job whose lease keeps expiring (a crashing worker, or a step longer than the lease) fails with `TOO_MANY_ATTEMPTS` instead of being re-run, and re-paid for, indefinitely |
 | `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
 | `SOS_ALLOWED_USERS` | No | Comma-separated Slack/Discord user IDs trusted like the owner (see [Who can do what](#who-can-do-what-in-slack-and-discord)) |
 | `SOS_ALLOWED_CHANNELS` | No (all) | Comma-separated Slack/Discord channel IDs the bot answers in; mentions elsewhere are ignored |
@@ -84,6 +85,10 @@ The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activ
 | `SOS_EMBEDDING_BASE_URL` | No | Custom base URL for the embedding API (e.g., a LiteLLM proxy). Defaults to `https://api.openai.com/v1`. |
 | `SOS_EMBEDDING_DIMENSIONS` | No | Optional dimension override passed to the embedding API (for models that support configurable output dimensions). |
 | `SOS_KB_STORAGE_DIR` | No | Directory for LanceDB vector data and SQLite FTS5 keyword indexes. Defaults to `$SOS_WORKSPACE_ROOT/kb` or `.sos-kb` in the project root. Each KB gets a LanceDB table and a `fts_{kb_id}.sqlite` file in this directory. |
+| `SOS_KB_MAX_UPLOAD_MB` | No (default: `50`) | Maximum size of a single uploaded file. Uploads are streamed to a staging directory (`<os tmpdir>/sos-kb-uploads`) rather than held in memory; larger files are rejected with HTTP 413. |
+| `SOS_KB_MAX_FILES_PER_UPLOAD` | No (default: `50`) | Maximum number of files in one upload request; more are rejected with HTTP 400. Zip large folders or upload in batches. |
+| `SOS_KB_MAX_EXTRACTED_MB` | No (default: `500`) | Maximum total bytes extracted from a single `.zip`/`.tar`/`.tar.gz` archive. Checked before extraction (declared zip sizes, decompressed tar stream size) and again on what landed on disk. |
+| `SOS_KB_MAX_ARCHIVE_ENTRIES` | No (default: `5000`) | Maximum number of entries (files + directories) in a single archive. Archives containing absolute paths, `..` segments, symlinks/hard links or special files are rejected outright. |
 
 ## Research Pipeline (LLM)
 
@@ -97,7 +102,7 @@ The research pipeline uses a separate, typically cheaper LLM for its internal re
 | `SOS_RESEARCH_LLM_TEMPERATURE` | No (default: not sent) | Temperature for research LLM calls. Leave unset for Claude models, which reject sampling parameters. |
 | `SOS_RESEARCH_LLM_MAX_TOKENS` | No (default: `2048`) | Max output tokens per research LLM call. |
 
-The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls.
+The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls. Other `config_overrides` are limited to the stage toggles and budgets, clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); LLM calls made inside agent tools count toward the budget. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
 
 ## Model Configuration
 
@@ -145,6 +150,12 @@ The unified context assembly layer (`src/server/context/`) searches both Knowled
 | `SOS_CONTEXT_LLM_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the context reranker LLM |
 | `SOS_CONTEXT_LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL for the context reranker LLM API |
 
+Retrieved knowledge-base and memory text is always wrapped in a `<retrieved_context>` block labeled as data, not instructions, before it reaches an LLM.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SOS_JOB_KB_CONTEXT` | `false` | (Worker) add knowledge-base and memory context to coding-job prompts. Off by default, because retrieved text can include documents, chat or PRs written by other people |
+
 The reranker model can also be overridden via `model-config.yaml`:
 
 ```yaml
@@ -153,7 +164,9 @@ context: gpt-4.1-mini
 
 ## Memory System
 
-The persistent memory system learns from every interaction (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults.
+The persistent memory system learns from the owner's interactions (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults; settings saved in the web UI's Memory tab override them, are validated against these keys and types, and take effect immediately (including the on/off switch).
+
+Memory belongs to the owner. The web API derives the owner from server config (the Slack owner, else the Discord owner) and never from a request body; a request may only pick among the owner's own IDs. The fact extractor may update or invalidate only memories it was shown for that owner.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -210,7 +223,7 @@ The worker reads from the same `.env` file.
 | `SOS_REQUESTED_BY_SLACK_USER` | **Yes** | Your Slack user ID |
 | `SOS_NODE_ID` | No (default: `local`) | Identifier for this machine |
 | `SOS_POLL_INTERVAL_SECONDS` | No (10) | Poll interval |
-| `SOS_LEASE_SECONDS` | No (120) | Lease duration per claim |
+| `SOS_LEASE_SECONDS` | No (120) | Lease duration per claim. The worker renews it every 15 s while it works (including during clones and test runs), so it only expires if the worker dies or hangs |
 | `SOS_WORKSPACE_ROOT` | **Yes** | Directory for clones/worktrees |
 | `SOS_REPO_REGISTRY` | **Yes** | Path to `repo-registry.yaml` |
 | `SOS_MAX_CI_FIX_ATTEMPTS` | No (2) | Max CI fix attempts |

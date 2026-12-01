@@ -1,7 +1,6 @@
 import { createLogger } from "../../../shared/logger.js";
 import type { CIProvider } from "./ciProvider.js";
 import { GitHubActionsProvider } from "./githubActions.js";
-import { JenkinsProvider } from "./jenkins.js";
 
 const log = createLogger("worker:ci");
 
@@ -13,8 +12,6 @@ export function createCIProvider(providerName?: string): CIProvider | null {
   switch (providerName) {
     case "github_actions":
       return new GitHubActionsProvider();
-    case "jenkins":
-      return new JenkinsProvider();
     case undefined:
     case "":
     case "none":

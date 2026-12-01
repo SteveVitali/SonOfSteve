@@ -187,6 +187,7 @@ export function createSlackPoster(botToken: string, notifyUserId?: string): Slac
     async downloadFile(urlPrivate: string): Promise<Buffer> {
       const response = await fetch(urlPrivate, {
         headers: { Authorization: `Bearer ${botToken}` },
+        signal: AbortSignal.timeout(60_000),
       });
       if (!response.ok) {
         throw new Error(`Failed to download file: ${response.status} ${response.statusText}`);

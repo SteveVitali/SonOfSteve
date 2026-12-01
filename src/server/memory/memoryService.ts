@@ -15,7 +15,7 @@ import type {
 import type { ServerConfig } from "../config.js";
 import { buildMemoryContext, buildUserContext } from "./contextBuilder.js";
 import { countEpisodes, ensureEpisodeIndexes, listEpisodes } from "./episodeRepo.js";
-import { loadMemoryConfig } from "./memoryConfig.js";
+import { loadEffectiveMemoryConfig } from "./memoryConfigStore.js";
 import { closeMemoryFtsStore, initMemoryFtsStore } from "./memoryFtsStore.js";
 import { ensureMemoryNoteIndexes } from "./memoryRepo.js";
 import { closeMemoryVectorStore, initMemoryVectorStore } from "./memoryVectorStore.js";
@@ -28,6 +28,7 @@ const log = createLogger("server:memory:service");
 
 let memoryConfig: MemoryConfig | null = null;
 let initialized = false;
+let serverConfigRef: ServerConfig | null = null;
 let signalCollectionInterval: ReturnType<typeof setInterval> | null = null;
 let reflectionCheckInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -45,7 +46,9 @@ export async function ensureMemoryIndexes(): Promise<void> {
  * Sets up vector store, FTS store, and loads configuration.
  */
 export async function initMemorySystem(config: ServerConfig): Promise<void> {
-  memoryConfig = loadMemoryConfig();
+  serverConfigRef = config;
+  // Env defaults plus overrides saved from the web UI.
+  memoryConfig = await loadEffectiveMemoryConfig();
 
   if (!memoryConfig.enabled) {
     log.info("Memory system disabled via config");
@@ -86,6 +89,19 @@ export async function initMemorySystem(config: ServerConfig): Promise<void> {
   }, REFLECTION_CHECK_INTERVAL_MS);
 
   log.info("Memory system initialized", { storagePath });
+}
+
+/**
+ * Apply a new effective config at runtime (from the web UI). Recording,
+ * extraction and retrieval read it immediately; turning memory on for the
+ * first time initializes the stores.
+ */
+export async function applyMemoryConfig(config: MemoryConfig): Promise<void> {
+  memoryConfig = config;
+  if (config.enabled && !initialized && serverConfigRef) {
+    await initMemorySystem(serverConfigRef);
+  }
+  log.info("Memory config applied", { enabled: config.enabled });
 }
 
 /**

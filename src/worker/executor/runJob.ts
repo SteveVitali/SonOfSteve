@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { createLogger } from "../../shared/logger.js";
 import { computeTokenCost } from "../../shared/modelPricing.js";
 import { slugify } from "../../shared/slug.js";
 import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
 import { EventEmitter } from "../events.js";
@@ -14,17 +14,28 @@ import { commitAll, getDiff, hasChanges, hasNewCommits, hasUnpushedCommits, push
 import { createPr, detectExistingPr, isPrDraft } from "./pr.js";
 import { loadRegistry } from "./repoRegistry.js";
 import { resolveRepo } from "./repoResolver.js";
+import { runAsync } from "./safeExec.js";
 import { buildResultSummary } from "./summarize.js";
 import { ensureClone } from "./workspace.js";
 import { type WorktreeSlot, worktreePool } from "./worktreePool.js";
 
 const log = createLogger("worker:runJob");
 
-function runLocalChecks(
+/** Output tail of a finished or failed command, for summaries. */
+function outputTail(result: { stdout?: string; stderr?: string; message?: string }): string {
+  const text = [result.stdout, result.stderr].filter(Boolean).join("\n") || result.message || "";
+  return text.slice(-500);
+}
+
+/**
+ * Run the repo's lint and test commands (argv arrays from the registry, no
+ * shell). Async, so the lease heartbeat keeps running during long test suites.
+ */
+async function runLocalChecks(
   worktreePath: string,
   commands: { lint?: string[]; test_fast?: string[]; test_full?: string[] } | undefined,
   level: "fast" | "full" | "none",
-): { ok: boolean; summary: string } {
+): Promise<{ ok: boolean; summary: string }> {
   if (level === "none" || !commands) {
     return { ok: true, summary: "Checks skipped" };
   }
@@ -36,16 +47,12 @@ function runLocalChecks(
   if (commands.lint && commands.lint.length > 0) {
     try {
       const [lintBin, ...lintArgs] = commands.lint;
-      const out = execFileSync(lintBin, lintArgs, {
-        cwd: worktreePath,
-        encoding: "utf-8",
-        timeout: 120_000,
-      });
-      results.push(`Lint: PASS\n${out.slice(-500)}`);
+      const out = await runAsync(lintBin, lintArgs, { cwd: worktreePath, timeoutMs: 10 * 60_000 });
+      results.push(`Lint: PASS\n${outputTail(out)}`);
     } catch (err: unknown) {
       allOk = false;
       results.push(
-        `Lint: FAIL\n${((err as { stdout?: string }).stdout || (err as Error).message).slice(-500)}`,
+        `Lint: FAIL\n${outputTail(err as Error & { stdout?: string; stderr?: string })}`,
       );
     }
   }
@@ -55,16 +62,12 @@ function runLocalChecks(
   if (testCmd && testCmd.length > 0) {
     try {
       const [testBin, ...testArgs] = testCmd;
-      const out = execFileSync(testBin, testArgs, {
-        cwd: worktreePath,
-        encoding: "utf-8",
-        timeout: 300_000,
-      });
-      results.push(`Tests (${level}): PASS\n${out.slice(-500)}`);
+      const out = await runAsync(testBin, testArgs, { cwd: worktreePath, timeoutMs: 30 * 60_000 });
+      results.push(`Tests (${level}): PASS\n${outputTail(out)}`);
     } catch (err: unknown) {
       allOk = false;
       results.push(
-        `Tests (${level}): FAIL\n${((err as { stdout?: string }).stdout || (err as Error).message).slice(-500)}`,
+        `Tests (${level}): FAIL\n${outputTail(err as Error & { stdout?: string; stderr?: string })}`,
       );
     }
   }
@@ -72,26 +75,48 @@ function runLocalChecks(
   return { ok: allOk, summary: results.join("\n").slice(0, 3000) };
 }
 
-async function waitForCI(
+/** How a CI wait ended. Only "failed" is worth a (paid) fix attempt. */
+export type CIOutcome = "passed" | "failed" | "timed_out" | "error";
+
+/** Consecutive status-read errors before giving up on CI. */
+const MAX_CI_READ_ERRORS = 3;
+
+export async function waitForCI(
   provider: CIProvider,
   worktreePath: string,
   branch: string,
   timeoutMs: number,
-): Promise<{ success: boolean; summary: string; url?: string }> {
+  opts: { initialDelayMs?: number; pollIntervalMs?: number } = {},
+): Promise<{ outcome: CIOutcome; success: boolean; summary: string; url?: string }> {
   const start = Date.now();
-  const pollInterval = 30_000; // 30s
+  const pollInterval = opts.pollIntervalMs ?? 30_000;
+  let readErrors = 0;
 
   // Initial wait for CI to start
-  await sleep(15_000);
+  await sleep(opts.initialDelayMs ?? 15_000);
 
   while (Date.now() - start < timeoutMs) {
     const result = await provider.pollChecks(worktreePath, branch);
 
+    if (result.status === "error") {
+      readErrors++;
+      if (readErrors >= MAX_CI_READ_ERRORS) {
+        return {
+          outcome: "error",
+          success: false,
+          summary: `Couldn't read CI status: ${result.summary || "unknown error"}`,
+        };
+      }
+    } else {
+      readErrors = 0;
+    }
+
     if (result.status === "completed") {
       if (result.conclusion === "success" || result.conclusion === "neutral") {
-        return { success: true, summary: "CI passed", url: result.url };
+        return { outcome: "passed", success: true, summary: "CI passed", url: result.url };
       }
       return {
+        outcome: "failed",
         success: false,
         summary: result.summary || "CI failed",
         url: result.url,
@@ -101,7 +126,27 @@ async function waitForCI(
     await sleep(pollInterval);
   }
 
-  return { success: false, summary: "CI timed out" };
+  return { outcome: "timed_out", success: false, summary: "CI timed out" };
+}
+
+/** Warning appended to the result when CI didn't pass, so DONE never hides a red PR. */
+export function ciWarning(
+  outcome: CIOutcome,
+  opts: { fixEnabled: boolean; attempts: number; summary: string; timeoutMinutes: number },
+): string {
+  switch (outcome) {
+    case "passed":
+      return "";
+    case "failed":
+      if (opts.attempts > 0) return `⚠️ CI still failing after ${opts.attempts} fix attempt(s).`;
+      return opts.fixEnabled
+        ? "⚠️ CI failed (no automatic fix attempts are allowed: SOS_MAX_CI_FIX_ATTEMPTS=0)."
+        : "⚠️ CI failed (automatic CI fixing is off for this job).";
+    case "timed_out":
+      return `⚠️ CI didn't finish within ${opts.timeoutMinutes} minutes; check the PR.`;
+    case "error":
+      return `⚠️ ${opts.summary}`;
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -259,65 +304,71 @@ export async function runJob(
 
     // 4) Fetch unified context (KB + Memory) via context assembly layer.
     //    Falls back to legacy KB-only research pipeline if unified endpoint unavailable.
+    //    Opt-in (SOS_JOB_KB_CONTEXT=true): retrieved text may come from other people.
     let kbContext: string | undefined;
-    try {
-      const scope = job.plan?.summary ? "create_job" : "agent_task";
-      const unified = await api.getUnifiedContext({
-        query: job.task_text,
-        owner: job.requested_by || "system",
-        scopes: [scope, "all"],
-        allowDeep: false, // Workers use fast path for latency
-      });
-      if (unified.context) {
-        kbContext = unified.context;
-        log.info("Unified context fetched for job", {
-          task_id: job.task_id,
-          kb_items: unified.metadata.kb_items_used,
-          memory_items: unified.metadata.memory_items_used,
-          reranker: unified.metadata.reranker_called,
-          duration_ms: unified.metadata.total_duration_ms,
-        });
-      }
-    } catch {
-      // Fall back to legacy KB-only research pipeline
+    if (config.jobKbContext) {
       try {
         const scope = job.plan?.summary ? "create_job" : "agent_task";
-        const research = await api.researchKnowledgeBases({
+        const unified = await api.getUnifiedContext({
           query: job.task_text,
+          owner: job.requested_by || "system",
           scopes: [scope, "all"],
-          strategy: "deep",
-          consumer: { type: "worker_job", id: job.task_id },
+          allowDeep: false, // Workers use fast path for latency
         });
-        if (research.context) {
-          kbContext = research.context;
-          log.info("KB research context fetched for job (legacy fallback)", {
+        if (unified.context) {
+          kbContext = unified.context;
+          log.info("Unified context fetched for job", {
             task_id: job.task_id,
-            session_id: research.session_id,
-            chunks: research.metrics.chunks_used,
+            kb_items: unified.metadata.kb_items_used,
+            memory_items: unified.metadata.memory_items_used,
+            reranker: unified.metadata.reranker_called,
+            duration_ms: unified.metadata.total_duration_ms,
           });
         }
       } catch {
-        // Fall back to simple search
+        // Fall back to legacy KB-only research pipeline
         try {
           const scope = job.plan?.summary ? "create_job" : "agent_task";
-          const kbResults = await api.searchKnowledgeBases(job.task_text, [scope, "all"]);
-          if (kbResults.length > 0) {
-            kbContext = kbResults
-              .map(
-                (r) =>
-                  `[${r.kb_name}${r.metadata.section ? ` > ${r.metadata.section}` : ""}] (${r.source_file}, score: ${r.score.toFixed(2)}):\n${r.content}`,
-              )
-              .join("\n\n---\n\n");
-            log.info("KB context fetched via simple search fallback", {
+          const research = await api.researchKnowledgeBases({
+            query: job.task_text,
+            scopes: [scope, "all"],
+            strategy: "deep",
+            consumer: { type: "worker_job", id: job.task_id },
+          });
+          if (research.context) {
+            kbContext = research.context;
+            log.info("KB research context fetched for job (legacy fallback)", {
               task_id: job.task_id,
-              chunks: kbResults.length,
+              session_id: research.session_id,
+              chunks: research.metrics.chunks_used,
             });
           }
         } catch {
-          // Non-fatal
+          // Fall back to simple search
+          try {
+            const scope = job.plan?.summary ? "create_job" : "agent_task";
+            const kbResults = await api.searchKnowledgeBases(job.task_text, [scope, "all"]);
+            if (kbResults.length > 0) {
+              kbContext = kbResults
+                .map(
+                  (r) =>
+                    `[${r.kb_name}${r.metadata.section ? ` > ${r.metadata.section}` : ""}] (${r.source_file}, score: ${r.score.toFixed(2)}):\n${r.content}`,
+                )
+                .join("\n\n---\n\n");
+              log.info("KB context fetched via simple search fallback", {
+                task_id: job.task_id,
+                chunks: kbResults.length,
+              });
+            }
+          } catch {
+            // Non-fatal
+          }
         }
       }
     }
+
+    // Delimit retrieved text as data, whichever path produced it.
+    if (kbContext) kbContext = wrapUntrustedContext(kbContext);
 
     // 5) Run Claude Code CLI
     await checkCanceled();
@@ -383,7 +434,7 @@ export async function runJob(
       if (uncommitted) {
         t0 = Date.now();
         await events.emit("LOCAL_CHECKS_STARTED", { level: testLevel });
-        checks = runLocalChecks(worktreePath, repo.commands, testLevel);
+        checks = await runLocalChecks(worktreePath, repo.commands, testLevel);
         durations.local_checks_ms = Date.now() - t0;
         await events.emit("LOCAL_CHECKS_FINISHED", {
           ok: checks.ok,
@@ -403,7 +454,7 @@ export async function runJob(
             leaseSignal,
           );
           if (fixResult.success) {
-            checks = runLocalChecks(worktreePath, repo.commands, testLevel);
+            checks = await runLocalChecks(worktreePath, repo.commands, testLevel);
           }
           if (!checks.ok) {
             throw new Error(
@@ -429,7 +480,7 @@ export async function runJob(
 
           // Re-run local checks after review changes
           if (reviewResult.success && hasChanges(worktreePath)) {
-            const postReviewChecks = runLocalChecks(worktreePath, repo.commands, testLevel);
+            const postReviewChecks = await runLocalChecks(worktreePath, repo.commands, testLevel);
             if (!postReviewChecks.ok) {
               log.warn("Post-review local checks failed", {
                 summary: postReviewChecks.summary.slice(0, 300),
@@ -522,6 +573,9 @@ export async function runJob(
     const ciTestLevel = job.test_level || config.testLevelDefault;
 
     const ciStartTime = Date.now();
+    const CI_TIMEOUT_MINUTES = 10;
+    let ciOutcome: CIOutcome = "passed";
+    let ciSummary = "";
     if (!ciProvider) {
       // No CI provider configured — skip monitoring entirely
       log.info("No CI provider configured, skipping CI monitoring", { repoId: repo.id });
@@ -532,18 +586,21 @@ export async function runJob(
         ciProvider,
         worktreePath,
         branch,
-        10 * 60 * 1000, // 10 min CI timeout
+        CI_TIMEOUT_MINUTES * 60 * 1000,
       );
+      ciOutcome = ciResult.outcome;
+      ciSummary = ciResult.summary;
       await events.emit("CI_STATUS", {
         status: ciResult.success ? "success" : "failure",
-        conclusion: ciResult.success ? "success" : "failure",
+        conclusion: ciResult.success ? "success" : ciResult.outcome,
         url: ciResult.url,
       });
 
       if (ciResult.success) {
         ciPassed = true;
-      } else if (ciFixEnabled) {
-        // CI fix loop
+      } else if (ciFixEnabled && ciResult.outcome === "failed") {
+        // CI fix loop: only for real check failures. A timeout or an unreadable
+        // status isn't something Claude can fix, so it doesn't spend a fix run.
         while (ciAttempt < config.maxCiFixAttempts && !ciPassed) {
           checkTimeout();
           await checkCanceled();
@@ -556,6 +613,10 @@ export async function runJob(
 
           // Get failure details
           const failureSummary = await ciProvider.getFailureSummary(worktreePath, branch);
+          if (!failureSummary || /^No failed checks found/i.test(failureSummary)) {
+            log.warn("CI reported failure but no failed checks were found; not running a fix");
+            break;
+          }
 
           // Run Claude fix
           checkLeaseAborted();
@@ -569,7 +630,7 @@ export async function runJob(
 
           if (fixResult.success && hasChanges(worktreePath)) {
             // Re-run local checks
-            const fixChecks = runLocalChecks(worktreePath, repo.commands, ciTestLevel);
+            const fixChecks = await runLocalChecks(worktreePath, repo.commands, ciTestLevel);
             if (fixChecks.ok || !config.requireLocalTestsBeforePr) {
               commitAll(
                 worktreePath,
@@ -578,15 +639,24 @@ export async function runJob(
               push(worktreePath, branch);
 
               // Wait for CI again
-              const retryResult = await waitForCI(ciProvider, worktreePath, branch, 10 * 60 * 1000);
+              const retryResult = await waitForCI(
+                ciProvider,
+                worktreePath,
+                branch,
+                CI_TIMEOUT_MINUTES * 60 * 1000,
+              );
+              ciOutcome = retryResult.outcome;
+              ciSummary = retryResult.summary;
               await events.emit("CI_STATUS", {
                 status: retryResult.success ? "success" : "failure",
-                conclusion: retryResult.success ? "success" : "failure",
+                conclusion: retryResult.success ? "success" : retryResult.outcome,
                 url: retryResult.url,
               });
 
               if (retryResult.success) {
                 ciPassed = true;
+              } else if (retryResult.outcome !== "failed") {
+                break; // timed out or unreadable: stop spending fix attempts
               }
             }
           }
@@ -596,24 +666,26 @@ export async function runJob(
     durations.ci_wait_ms = Date.now() - ciStartTime - (durations.ci_fix_ms || 0);
 
     // 11) Complete or fail
-    const resultSummary = buildResultSummary(
-      worktreePath,
-      claudeResult.summary,
-      checks.summary,
-      prUrl,
-    );
+    const warning = ciPassed
+      ? ""
+      : ciWarning(ciOutcome, {
+          fixEnabled: ciFixEnabled,
+          attempts: ciAttempt,
+          summary: ciSummary,
+          timeoutMinutes: CI_TIMEOUT_MINUTES,
+        });
+    const resultSummary = [
+      buildResultSummary(worktreePath, claudeResult.summary, checks.summary, prUrl),
+      warning,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     const metrics = buildMetrics();
 
-    if (!ciPassed && ciFixEnabled && ciAttempt > 0) {
-      // CI still failing after attempts, but PR exists — complete with warning
-      await api.complete(job.task_id, workerId, {
-        result_summary: `${resultSummary}\n\n⚠️ CI still failing after ${ciAttempt} fix attempts.`,
-        pr_urls: [prUrl],
-        ci: { provider: ciProviderName },
-        metrics,
-      });
-    } else if (prIsDraft) {
+    // When CI didn't pass, resultSummary carries an explicit warning, so a job
+    // never finishes silently over a red or unknown CI.
+    if (prIsDraft) {
       // Draft PR — set WAITING_FOR_APPROVAL instead of DONE
       await events.emit("PR_READY_FOR_APPROVAL", { url: prUrl });
       await api.awaitApproval(job.task_id, workerId, {

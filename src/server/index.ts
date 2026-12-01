@@ -249,8 +249,12 @@ async function main() {
   const { attachWorkerWs } = await import("./workers/workerWs.js");
   attachWorkerWs(httpServer, config.internalApiToken);
 
-  // Auto-spawn worker processes so the system is ready out of the box
-  const defaultWorkerCount = Number(process.env.SOS_WORKER_PROCESSES) || 4;
+  // Auto-spawn worker processes so the system is ready out of the box.
+  // One by default: repo locks and worktree slots are per-process, so several
+  // workers on the same repo can collide. 0 disables auto-spawn.
+  const requestedWorkers = Number.parseInt(process.env.SOS_WORKER_PROCESSES ?? "", 10);
+  const defaultWorkerCount =
+    Number.isFinite(requestedWorkers) && requestedWorkers >= 0 ? requestedWorkers : 1;
   const { spawnWorkerProcess } = await import("./workers/spawnWorker.js");
   for (let i = 0; i < defaultWorkerCount; i++) {
     try {

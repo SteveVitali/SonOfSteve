@@ -1004,7 +1004,11 @@ POST /api/web/kb/:id/ingest
 Content-Type: multipart/form-data
 ```
 
-Upload files for ingestion. Supports text files (`.md`, `.txt`, `.py`, `.ts`, etc.), PDFs, archives (`.zip`, `.tar`, `.tar.gz`), and entire folders (via the web UI's folder picker). Archives and folders are auto-expanded and the directory hierarchy is preserved in vector metadata (`file_path`, `parent_dir`). Chunk content is enriched with breadcrumb paths before embedding for better retrieval. Max 500 files, 100MB each.
+Upload files for ingestion. Supports text files (`.md`, `.txt`, `.py`, `.ts`, etc.), PDFs (text extracted per page), archives (`.zip`, `.tar`, `.tar.gz`), and entire folders (via the web UI's folder picker). Archives and folders are auto-expanded and the directory hierarchy is preserved in vector metadata (`file_path`, `parent_dir`). Chunk content is enriched with breadcrumb paths before embedding for better retrieval.
+
+Files are streamed to disk and processed by a background upload job, so the request returns as soon as the job exists. Limits (see [Configuration](CONFIGURATION.md#knowledge-base-embeddings)): up to `SOS_KB_MAX_FILES_PER_UPLOAD` files (default 50, else `400`) of at most `SOS_KB_MAX_UPLOAD_MB` each (default 50 MB, else `413`); each archive may expand to at most `SOS_KB_MAX_EXTRACTED_MB` (default 500 MB) across `SOS_KB_MAX_ARCHIVE_ENTRIES` entries (default 5000). Archives with absolute paths, `..` segments, links or special files are rejected and reported as a `file_error`.
+
+Documents are identified by name (the uploaded file's relative path, or `archive.zip/inner/path` for archive members). Uploading a document whose name already exists in the KB **replaces** it: its old chunks are removed from the vector store and keyword index and the document metadata and KB stats are updated, instead of adding a duplicate. Re-uploading an archive also removes documents for members that are no longer in it (unless the new archive fails to extract, in which case the previous version is kept).
 
 #### Streaming mode (NDJSON)
 

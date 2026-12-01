@@ -25,13 +25,26 @@ import type {
   ResearchStreamEvent,
 } from "../../shared/researchTypes.js";
 import { getEmbeddingProvider } from "./embeddings.js";
-import { addToFTSIndex, deleteDocumentFromFTS, dropFTSIndex, type FTSRecord } from "./ftsStore.js";
-import { hybridSearch } from "./hybridSearch.js";
-import { type IngestedFile, ingestFiles } from "./ingestion.js";
+import {
+  deleteDocumentFromFTS,
+  dropFTSIndex,
+  type FTSRecord,
+  replaceDocumentInFTS,
+} from "./ftsStore.js";
+import { compareByFusedScore, hybridSearch } from "./hybridSearch.js";
+import {
+  type IngestedFile,
+  type IngestionResult,
+  ingestFiles,
+  isArchive,
+  removeStagedFiles,
+  type StagedFile,
+} from "./ingestion.js";
 import {
   addDocumentRecord,
   createKB,
   deleteKB,
+  findDocumentRecord,
   findKB,
   incrementKBStats,
   listDocuments,
@@ -51,11 +64,11 @@ import {
   updateUploadFileStatus,
 } from "./uploadRepo.js";
 import {
-  addToKBTable,
   countDocumentRows,
   deleteDocumentFromKBTable,
   dropKBTable,
   listDocumentChunks,
+  replaceDocumentInKBTable,
   searchKBTable,
   type VectorRecord,
 } from "./vectorStore.js";
@@ -155,6 +168,13 @@ interface EmbeddingProvider {
 
 /**
  * Enrich, embed, store, and record a single ingested file.
+ *
+ * Documents are keyed by name within a KB: if a document with the same name
+ * already exists, its chunks are replaced (vector store, FTS index and Mongo
+ * metadata) rather than duplicated, and KB stats are adjusted by the delta.
+ * Embeddings are computed before anything stored is touched, so a failed
+ * embedding call leaves the previous version intact.
+ *
  * Returns the number of vector records written.
  */
 async function embedAndStoreFile(
@@ -209,43 +229,107 @@ async function embedAndStoreFile(
     children_ids: "[]",
   }));
 
-  await addToKBTable(kbId, records);
+  const docName = ingestedFile.name;
+
+  // Snapshot what this document occupies today so stats move by the delta.
+  // Counting vector rows (not the Mongo record) also absorbs duplicates left
+  // behind by older versions that appended on every re-upload.
+  const [previousChunkCount, previousDoc] = await Promise.all([
+    countDocumentRows(kbId, docName),
+    findDocumentRecord(kbId, docName),
+  ]);
+
+  // Swap the document's vectors in one LanceDB commit (upsert on id + delete
+  // this document's other rows).
+  await replaceDocumentInKBTable(kbId, docName, records);
 
   // Index chunk text in SQLite FTS5 for keyword search (hybrid retrieval).
   // Wrapped in try-catch: FTS is supplemental — its failure shouldn't block ingestion.
+  const ftsRecords: FTSRecord[] = records.map((r) => ({
+    chunk_id: r.id,
+    kb_id: r.kb_id,
+    source_file: r.source_file,
+    content: r.content,
+    section: r.section || undefined,
+    page: r.page || undefined,
+    file_path: r.file_path || undefined,
+    parent_dir: r.parent_dir || undefined,
+  }));
   try {
-    const ftsRecords: FTSRecord[] = records.map((r) => ({
-      chunk_id: r.id,
-      kb_id: r.kb_id,
-      source_file: r.source_file,
-      content: r.content,
-      section: r.section || undefined,
-      page: r.page || undefined,
-      file_path: r.file_path || undefined,
-      parent_dir: r.parent_dir || undefined,
-    }));
-    addToFTSIndex(kbId, ftsRecords);
+    replaceDocumentInFTS(kbId, docName, ftsRecords);
   } catch (err) {
     log.warn("FTS indexing failed, keyword search will be unavailable for these chunks", {
       kbId,
       error: (err as Error).message,
     });
+    // Don't leave keyword hits for chunks that no longer exist in the vector store.
+    try {
+      deleteDocumentFromFTS(kbId, docName);
+    } catch {
+      // best effort
+    }
   }
 
   await addDocumentRecord(kbId, {
-    name: ingestedFile.name,
+    name: docName,
     size_bytes: ingestedFile.sizeBytes,
-    chunk_count: ingestedFile.chunks.length,
+    chunk_count: records.length,
     ingested_at: new Date(),
   });
 
   await incrementKBStats(kbId, {
-    chunk_count: records.length,
-    document_count: 1,
-    total_size_bytes: ingestedFile.sizeBytes,
+    chunk_count: records.length - previousChunkCount,
+    document_count: previousDoc ? 0 : 1,
+    total_size_bytes: ingestedFile.sizeBytes - (previousDoc?.size_bytes ?? 0),
   });
 
+  if (previousDoc || previousChunkCount > 0) {
+    log.info("Replaced existing document", {
+      kbId,
+      document: docName,
+      previousChunks: previousChunkCount,
+      chunks: records.length,
+    });
+  }
+
   return records.length;
+}
+
+/**
+ * Complete "re-upload replaces" for archives: once an archive has been
+ * re-ingested, drop documents from its previous upload whose members are no
+ * longer in it (members are stored as "<archive name>/<member path>").
+ * Skipped when the archive itself could not be extracted, so a bad re-upload
+ * never wipes the previous version.
+ */
+async function pruneStaleArchiveMembers(
+  kbId: string,
+  archiveName: string,
+  result: IngestionResult,
+): Promise<void> {
+  if (!isArchive(archiveName)) return;
+  if (result.errors.some((e) => e.file === archiveName)) return;
+
+  const prefix = `${archiveName}/`;
+  const present = new Set<string>([
+    ...result.files.map((f) => f.name),
+    ...result.skipped,
+    ...result.errors.map((e) => e.file),
+  ]);
+  const stale = (await listDocuments(kbId))
+    .map((d) => d.name)
+    .filter((name) => name.startsWith(prefix) && !present.has(name));
+
+  for (const name of stale) {
+    await removeDocument(kbId, name);
+  }
+  if (stale.length > 0) {
+    log.info("Removed archive members missing from re-upload", {
+      kbId,
+      archive: archiveName,
+      removed: stale.length,
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -254,11 +338,12 @@ async function embedAndStoreFile(
 
 /**
  * Ingest files into a knowledge base (batch).
- * Handles chunking, embedding, and storage.
+ * Handles chunking, embedding, and storage. The caller owns (and removes) the
+ * staged files.
  */
 export async function ingestIntoKB(
   kbId: string,
-  files: Array<{ filename: string; buffer: Buffer }>,
+  files: StagedFile[],
 ): Promise<{
   documents_added: number;
   chunks_added: number;
@@ -307,11 +392,11 @@ export async function ingestIntoKB(
 /**
  * Streaming variant of ingestIntoKB — processes files one at a time and
  * yields NDJSON-friendly progress events so the client can show real-time
- * per-file progress.
+ * per-file progress. The caller owns (and removes) the staged files.
  */
 export async function* ingestIntoKBStreaming(
   kbId: string,
-  files: Array<{ filename: string; buffer: Buffer }>,
+  files: StagedFile[],
 ): AsyncGenerator<IngestProgressEvent> {
   const kb = await findKB(kbId);
   if (!kb) throw new Error(`Knowledge base ${kbId} not found`);
@@ -384,17 +469,31 @@ export async function* ingestIntoKBStreaming(
  * `onEvent` callback for real-time NDJSON streaming (used when the client
  * stays connected). Processing continues even if the callback is removed
  * (e.g. client disconnects).
+ *
+ * Takes ownership of the staged files: each is deleted as soon as it has been
+ * processed, and all of them are deleted if the job cannot be created or
+ * fails fatally. Text extraction (archives, PDFs) happens inside the
+ * background job, so the HTTP request returns as soon as the job exists.
  */
 export async function ingestIntoKBWithJob(
   kbId: string,
-  files: Array<{ filename: string; buffer: Buffer }>,
+  files: StagedFile[],
   onEvent?: (event: IngestProgressEvent) => void,
 ): Promise<UploadJob> {
-  const kb = await findKB(kbId);
-  if (!kb) throw new Error(`Knowledge base ${kbId} not found`);
-
-  const fileNames = files.map((f) => f.filename);
-  const job = await createUploadJob(kbId, fileNames);
+  let kb: KnowledgeBase | null;
+  let job: UploadJob;
+  try {
+    kb = await findKB(kbId);
+    if (!kb) throw new Error(`Knowledge base ${kbId} not found`);
+    job = await createUploadJob(
+      kbId,
+      files.map((f) => f.filename),
+    );
+  } catch (err) {
+    await removeStagedFiles(files);
+    throw err;
+  }
+  const { chunk_size: chunkSize, chunk_overlap: chunkOverlap } = kb;
 
   // Mutable ref so we can nullify it when the client disconnects
   let eventCb: ((event: IngestProgressEvent) => void) | null = onEvent ?? null;
@@ -415,7 +514,7 @@ export async function ingestIntoKBWithJob(
   // Fire-and-forget background processing
   const processFiles = async () => {
     const embeddingProvider = getEmbeddingProvider();
-    const options = { chunkSize: kb.chunk_size, chunkOverlap: kb.chunk_overlap };
+    const options = { chunkSize, chunkOverlap };
 
     let totalDocsAdded = 0;
     let totalChunksAdded = 0;
@@ -443,16 +542,17 @@ export async function ingestIntoKBWithJob(
           totalSkipped++;
         }
 
-        if (ingestionResult.files.length === 0) {
-          if (ingestionResult.errors.length === 0 && ingestionResult.skipped.length === 0) {
-            const reason = "no extractable content";
-            emit({ type: "file_skip", file: file.filename, reason });
-            await updateUploadFileStatus(job.job_id, file.filename, "skipped", {
-              skip_reason: reason,
-            });
-            totalSkipped++;
-          }
-          continue;
+        if (
+          ingestionResult.files.length === 0 &&
+          ingestionResult.errors.length === 0 &&
+          ingestionResult.skipped.length === 0
+        ) {
+          const reason = "no extractable content";
+          emit({ type: "file_skip", file: file.filename, reason });
+          await updateUploadFileStatus(job.job_id, file.filename, "skipped", {
+            skip_reason: reason,
+          });
+          totalSkipped++;
         }
 
         for (const ingestedFile of ingestionResult.files) {
@@ -464,12 +564,16 @@ export async function ingestIntoKBWithJob(
             chunks: chunkCount,
           });
         }
+
+        await pruneStaleArchiveMembers(kbId, file.filename, ingestionResult);
       } catch (err: any) {
         totalErrors++;
         emit({ type: "file_error", file: file.filename, error: err.message });
         await updateUploadFileStatus(job.job_id, file.filename, "error", {
           error: err.message,
         });
+      } finally {
+        await removeStagedFiles([file]);
       }
     }
 
@@ -512,10 +616,12 @@ export async function ingestIntoKBWithJob(
   };
 
   // Start processing in background — don't await
-  processFiles().catch(async (err) => {
-    log.error("Upload job failed fatally", { job_id: job.job_id, error: err.message });
-    await failUploadJob(job.job_id, err.message).catch(() => {});
-  });
+  void processFiles()
+    .catch(async (err) => {
+      log.error("Upload job failed fatally", { job_id: job.job_id, error: err.message });
+      await failUploadJob(job.job_id, err.message).catch(() => {});
+    })
+    .finally(() => removeStagedFiles(files));
 
   return job;
 }
@@ -674,8 +780,9 @@ async function twoStageSearch(
     }
   }
 
-  // Sort by score descending and limit total results
-  allResults.sort((a, b) => b.score - a.score);
+  // Rank across KBs by the RRF fusion score (raw `score` mixes vector
+  // similarity with unbounded BM25 values and is not comparable), then trim.
+  allResults.sort(compareByFusedScore);
   const totalLimit = max_chunks ?? 10;
   const trimmed = allResults.slice(0, totalLimit);
 

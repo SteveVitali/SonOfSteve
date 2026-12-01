@@ -143,6 +143,20 @@ export async function addDocumentRecord(kbId: string, doc: KBDocument): Promise<
 }
 
 /**
+ * Find a single document record by name (null if the KB has no such document).
+ */
+export async function findDocumentRecord(
+  kbId: string,
+  docName: string,
+): Promise<KBDocument | null> {
+  const docsCol = getDb().collection("kb_documents");
+  return docsCol.findOne(
+    { kb_id: kbId, name: docName },
+    { projection: { _id: 0, kb_id: 0 } },
+  ) as unknown as Promise<KBDocument | null>;
+}
+
+/**
  * List documents for a knowledge base.
  */
 export async function listDocuments(kbId: string): Promise<KBDocument[]> {

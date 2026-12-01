@@ -7,7 +7,7 @@
  * Argument arrays don't stop *option* injection (a value starting with `-`),
  * so refs and logins that reach git/gh are also validated here.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createLogger } from "../../shared/logger.js";
 
 const log = createLogger("worker:exec");
@@ -40,6 +40,40 @@ export function run(file: string, args: readonly string[], opts: RunOptions = {}
     maxBuffer: MAX_BUFFER,
     ...(opts.input !== undefined ? { input: opts.input } : {}),
   }).trim();
+}
+
+/**
+ * Async variant of {@link run}: doesn't block the event loop, so lease
+ * heartbeats keep firing during long steps (clones, test suites). Rejects on
+ * non-zero exit with `stdout`/`stderr` attached to the error.
+ */
+export function runAsync(
+  file: string,
+  args: readonly string[],
+  opts: RunOptions = {},
+): Promise<{ stdout: string; stderr: string }> {
+  log.info("exec", { cmd: displayArgs(file, args), cwd: opts.cwd });
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      file,
+      args,
+      {
+        cwd: opts.cwd,
+        encoding: "utf-8",
+        timeout: opts.timeoutMs ?? 60_000,
+        maxBuffer: MAX_BUFFER,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          Object.assign(err, { stdout, stderr });
+          reject(err);
+        } else {
+          resolve({ stdout, stderr });
+        }
+      },
+    );
+    if (opts.input !== undefined) child.stdin?.end(opts.input);
+  });
 }
 
 export function git(args: readonly string[], opts: RunOptions = {}): string {

@@ -619,7 +619,9 @@ export function KBDetail() {
         <p style={{ fontSize: 13, color: "var(--fg2)", marginBottom: 12 }}>
           Text files, PDFs, archives (.zip, .tar.gz), or entire folders. Drag &amp; drop or use the
           button below. Archives and folders are auto-expanded and the directory hierarchy is
-          preserved.
+          preserved. Re-uploading a file with the same name replaces it. Default server limits: 50
+          files of up to 50 MB each per upload, and 500 MB / 5,000 entries per archive (zip large
+          folders).
         </p>
 
         {/* Hidden file inputs */}

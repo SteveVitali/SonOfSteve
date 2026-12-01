@@ -21,6 +21,7 @@ import {
   submitPlanJob,
   updateHeartbeat,
 } from "./jobRepo.js";
+import { reapStaleJobs } from "./leaseReaper.js";
 
 let mongod: MongoMemoryServer;
 
@@ -663,5 +664,53 @@ describe("confirmJobPlan", () => {
 
     const result = await confirmJobPlan("cp-3");
     expect(result).toBeNull();
+  });
+});
+
+describe("recovery and attempt cap", () => {
+  const past = () => new Date(Date.now() - 60_000);
+  const longPast = () => new Date(Date.now() - 10 * 60_000);
+
+  it("re-offers a PLANNING job whose lease expired", async () => {
+    const job = await insertJob(
+      makeJob({ status: "PLANNING", lease_expires_at: past(), attempt: 1, needs_plan: true }),
+    );
+    const pollable = await findPollableJobs("U_OWNER", 10);
+    expect(pollable.map((j) => j.task_id)).toContain(job.task_id);
+    const claimed = await atomicClaim(job.task_id, "U_OWNER", "node-2", 120);
+    expect(claimed?.status).toBe("PLANNING");
+    expect(claimed?.attempt).toBe(2);
+  });
+
+  it("stops re-claiming once a job has used every attempt", async () => {
+    const job = await insertJob(
+      makeJob({ status: "RUNNING", lease_expires_at: past(), attempt: 3 }),
+    );
+    const pollable = await findPollableJobs("U_OWNER", 10);
+    expect(pollable.map((j) => j.task_id)).not.toContain(job.task_id);
+    expect(await atomicClaim(job.task_id, "U_OWNER", "node-2", 120)).toBeNull();
+  });
+
+  it("reaper fails exhausted jobs right away and stale PLANNING jobs after the grace period", async () => {
+    const exhausted = await insertJob(
+      makeJob({ status: "RUNNING", lease_expires_at: past(), attempt: 3 }),
+    );
+    const stalePlanning = await insertJob(
+      makeJob({ status: "PLANNING", lease_expires_at: longPast(), attempt: 1 }),
+    );
+    const recent = await insertJob(
+      makeJob({ status: "RUNNING", lease_expires_at: past(), attempt: 1 }),
+    );
+
+    await reapStaleJobs();
+
+    const e = await findJobByTaskId(exhausted.task_id);
+    expect(e?.status).toBe("FAILED");
+    expect(e?.error?.code).toBe("TOO_MANY_ATTEMPTS");
+    const p = await findJobByTaskId(stalePlanning.task_id);
+    expect(p?.status).toBe("FAILED");
+    expect(p?.error?.code).toBe("LEASE_EXPIRED");
+    // Within the grace period and with attempts left: left for a worker to re-claim.
+    expect((await findJobByTaskId(recent.task_id))?.status).toBe("RUNNING");
   });
 });

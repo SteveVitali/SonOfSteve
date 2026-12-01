@@ -158,6 +158,7 @@ export function createResearchLLMClient(overrides?: Partial<LLMClientConfig>): L
 
     const res = await fetch(`${cfg.base_url}/chat/completions`, {
       method: "POST",
+      signal: AbortSignal.timeout(120_000),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${cfg.api_key}`,

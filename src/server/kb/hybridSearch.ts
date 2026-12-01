@@ -48,6 +48,30 @@ interface RankedCandidate {
 }
 
 /**
+ * Ranking key for a search result: the RRF fusion score when the result came
+ * from hybrid search, otherwise its raw score.
+ *
+ * Hybrid results must never be ranked by raw `score`: for keyword-only hits
+ * that field holds an unbounded BM25 value, which is not comparable with the
+ * 0–1 vector similarity carried by vector hits.
+ */
+export function fusedScore(result: KBSearchResult): number {
+  return result.rrf_score ?? result.score;
+}
+
+/**
+ * Comparator for `Array.prototype.sort` that orders search results by fused
+ * score, descending. Exact ties fall back to the raw score only when both
+ * results were retrieved the same way (so the raw scores share a scale).
+ */
+export function compareByFusedScore(a: KBSearchResult, b: KBSearchResult): number {
+  const diff = fusedScore(b) - fusedScore(a);
+  if (diff !== 0) return diff;
+  if (a.retrieval_source === b.retrieval_source) return b.score - a.score;
+  return 0;
+}
+
+/**
  * Compute the RRF score for a candidate given its ranks in each result list.
  */
 function computeRRFScore(vectorRank?: number, keywordRank?: number): number {
