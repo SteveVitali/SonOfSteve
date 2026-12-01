@@ -1,13 +1,22 @@
-import { execSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
 import { createLogger } from "../../shared/logger.js";
 import type { RepoEntry } from "./repoRegistry.js";
+import { assertSafeRef, gh, parseGitHubPrUrl, partitionReviewers } from "./safeExec.js";
 
 const log = createLogger("worker:pr");
 
-function exec(cmd: string, cwd: string): string {
-  log.info("exec", { cmd, cwd });
-  return execSync(cmd, { cwd, encoding: "utf-8", timeout: 60_000 }).trim();
+/** Add reviewers, dropping anything that isn't a valid GitHub login or org/team. */
+function addReviewers(prUrl: string, reviewers: readonly unknown[] | string, cwd?: string): void {
+  const { valid, rejected } = partitionReviewers(reviewers);
+  if (rejected.length > 0) {
+    log.warn("Ignoring invalid reviewer names", { rejected: rejected.map((r) => r.slice(0, 60)) });
+  }
+  if (valid.length === 0) return;
+  try {
+    gh(["pr", "edit", prUrl, "--add-reviewer", valid.join(",")], { cwd, timeoutMs: 30_000 });
+    log.info("Reviewers added", { reviewers: valid });
+  } catch (err: unknown) {
+    log.warn("Failed to add reviewers", { error: (err as Error).message });
+  }
 }
 
 export interface PrCreateResult {
@@ -17,7 +26,9 @@ export interface PrCreateResult {
 
 export function detectExistingPr(worktreePath: string, branch: string): string | null {
   try {
-    const url = exec(`gh pr view ${branch} --json url -q .url`, worktreePath);
+    const url = gh(["pr", "view", assertSafeRef(branch), "--json", "url", "-q", ".url"], {
+      cwd: worktreePath,
+    });
     if (url?.startsWith("http")) {
       log.info("Detected existing PR for branch", { branch, url });
       return url;
@@ -30,7 +41,12 @@ export function detectExistingPr(worktreePath: string, branch: string): string |
 
 export function isPrDraft(worktreePath: string, branch: string): boolean {
   try {
-    const result = exec(`gh pr view ${branch} --json isDraft -q .isDraft`, worktreePath);
+    const result = gh(
+      ["pr", "view", assertSafeRef(branch), "--json", "isDraft", "-q", ".isDraft"],
+      {
+        cwd: worktreePath,
+      },
+    );
     return result === "true";
   } catch {
     return false;
@@ -72,31 +88,31 @@ export function createPr(
 
   const body = bodyLines.join("\n");
 
-  // Write body to a temp file to avoid shell escaping issues
-  const bodyFile = `/tmp/sos-pr-body-${taskId}.md`;
-  writeFileSync(bodyFile, body, "utf-8");
-
-  const draftFlag = isDraft ? " --draft" : "";
-  const prUrl = exec(
-    `gh pr create --title "${title.replace(/"/g, '\\"')}" --body-file "${bodyFile}" --head "${branch}" --base "${repo.default_branch}"${draftFlag}`,
-    worktreePath,
-  );
+  // Title and body are passed as argv / stdin, so no shell ever sees them.
+  const args = [
+    "pr",
+    "create",
+    "--title",
+    title,
+    "--body-file",
+    "-",
+    "--head",
+    assertSafeRef(branch),
+    "--base",
+    assertSafeRef(repo.default_branch, "base branch"),
+  ];
+  if (isDraft) args.push("--draft");
+  const prUrl = gh(args, { cwd: worktreePath, input: body });
 
   log.info("PR created", { url: prUrl, draft: isDraft });
 
   // Add reviewers only for non-draft PRs (draft PRs get reviewers on promote)
   if (!isDraft) {
-    const allReviewers = [...(reviewers || []), ...(repo.pr?.reviewers_default || [])];
-    const uniqueReviewers = [...new Set(allReviewers)].filter(Boolean);
-
-    if (uniqueReviewers.length > 0) {
-      try {
-        exec(`gh pr edit "${prUrl}" --add-reviewer ${uniqueReviewers.join(",")}`, worktreePath);
-        log.info("Reviewers added", { reviewers: uniqueReviewers });
-      } catch (err: unknown) {
-        log.warn("Failed to add reviewers", { error: (err as Error).message });
-      }
-    }
+    addReviewers(
+      prUrl,
+      [...(reviewers || []), ...(repo.pr?.reviewers_default || [])],
+      worktreePath,
+    );
   }
 
   return { url: prUrl, draft: isDraft };
@@ -105,18 +121,7 @@ export function createPr(
 /** Promote a draft PR to ready-for-review. Runs gh CLI directly. */
 export function promotePr(prUrl: string, reviewers?: string[]): void {
   log.info("Promoting draft PR", { url: prUrl });
-  execSync(`gh pr ready "${prUrl}"`, { encoding: "utf-8", timeout: 30_000 });
-
-  const unique = [...new Set(reviewers || [])].filter(Boolean);
-  if (unique.length > 0) {
-    try {
-      execSync(`gh pr edit "${prUrl}" --add-reviewer ${unique.join(",")}`, {
-        encoding: "utf-8",
-        timeout: 30_000,
-      });
-      log.info("Reviewers added on promote", { reviewers: unique });
-    } catch (err: unknown) {
-      log.warn("Failed to add reviewers on promote", { error: (err as Error).message });
-    }
-  }
+  parseGitHubPrUrl(prUrl); // throws on anything that isn't a github.com PR URL
+  gh(["pr", "ready", prUrl], { timeoutMs: 30_000 });
+  addReviewers(prUrl, reviewers || []);
 }
