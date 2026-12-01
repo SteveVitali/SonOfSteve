@@ -21,13 +21,34 @@ function optionalInt(name: string, fallback: number): number {
   return val ? parseInt(val, 10) : fallback;
 }
 
+/** Default when nothing is configured: the MongoDB from `docker compose up -d`. */
+export const DEFAULT_MONGO_URI = "mongodb://localhost:27017";
+
+/**
+ * Resolve the MongoDB connection string.
+ * 1. `MONGO_URI` if set (any MongoDB URI, local or Atlas).
+ * 2. Legacy Atlas form: `MONGO_HOST` + `MONGO_USERNAME` + `MONGO_PASSWORD` → `mongodb+srv://…`.
+ * 3. Otherwise the local Docker Compose instance.
+ */
+export function resolveMongoUri(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.MONGO_URI) return env.MONGO_URI;
+  if (env.MONGO_HOST) {
+    const user = env.MONGO_USERNAME;
+    const pass = env.MONGO_PASSWORD;
+    if (!user || !pass) {
+      log.error("MONGO_HOST is set but MONGO_USERNAME or MONGO_PASSWORD is missing");
+      process.exit(1);
+    }
+    return `mongodb+srv://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${env.MONGO_HOST}`;
+  }
+  return DEFAULT_MONGO_URI;
+}
+
 export function loadServerConfig() {
   return {
     port: optionalInt("SOS_SERVER_PORT", 3000),
     internalApiToken: required("SOS_INTERNAL_API_TOKEN"),
-    mongoUri:
-      process.env.MONGO_URI ||
-      `mongodb+srv://${optional("MONGO_USERNAME", "sos-user")}:${required("MONGO_PASSWORD")}@${optional("MONGO_HOST", "cluster0.example.mongodb.net")}`,
+    mongoUri: resolveMongoUri(),
     mongoDb: optional("MONGO_DB", "son_of_steve"),
     slackAppToken: process.env.SLACK_APP_TOKEN || "",
     slackBotToken: process.env.SLACK_BOT_TOKEN || "",

@@ -32,16 +32,16 @@ describe("githubConfig", () => {
   });
 
   describe("resolveGitHubConfig", () => {
-    it("returns hardcoded defaults when no env vars or DB settings", async () => {
+    it("has no default org or team, and sync is off, when nothing is configured", async () => {
       const config = await resolveGitHubConfig();
-      expect(config.org).toBe("octo-org");
-      expect(config.teamSlug).toBe("my-team");
+      expect(config.org).toBe("");
+      expect(config.teamSlug).toBe("");
       expect(config.username).toBe("");
       expect(config.token).toBe("");
       expect(config.historyDays).toBe(365);
       expect(config.chunkDays).toBe(28);
       expect(config.chunkEpoch).toBe("2024-01-01");
-      expect(config.syncEnabled).toBe(true);
+      expect(config.syncEnabled).toBe(false);
       expect(config.hotIntervalSeconds).toBe(900);
       expect(config.warmIntervalSeconds).toBe(3600);
       expect(config.defaultScope).toBe("me");
@@ -49,7 +49,30 @@ describe("githubConfig", () => {
       expect(config.contributionRange).toBe("30d");
     });
 
-    it("env vars override hardcoded defaults", async () => {
+    it("enables sync by default once an org is configured", async () => {
+      process.env.SOS_GITHUB_ORG = "TestOrg";
+      const config = await resolveGitHubConfig();
+      expect(config.syncEnabled).toBe(true);
+    });
+
+    it("keeps sync off without an org even if explicitly enabled", async () => {
+      process.env.SOS_GITHUB_SYNC_ENABLED = "true";
+      mockedGetSettings.mockResolvedValue({
+        _id: "global",
+        org: "",
+        team_slug: "",
+        username: "",
+        history_days: 0,
+        default_scope: "me",
+        pinned_repos: [],
+        contribution_range: "",
+        sync_enabled: true,
+      });
+      const config = await resolveGitHubConfig();
+      expect(config.syncEnabled).toBe(false);
+    });
+
+    it("env vars override defaults", async () => {
       process.env.SOS_GITHUB_ORG = "TestOrg";
       process.env.SOS_GITHUB_TEAM_SLUG = "test-team";
       process.env.SOS_GITHUB_USERNAME = "testuser";
@@ -125,10 +148,10 @@ describe("githubConfig", () => {
       expect(config.org).toBe("SyncOrg");
     });
 
-    it("returns defaults when no env vars and no cache", () => {
+    it("returns empty org and team when no env vars and no cache", () => {
       const config = getGitHubConfigSync();
-      expect(config.org).toBe("octo-org");
-      expect(config.teamSlug).toBe("my-team");
+      expect(config.org).toBe("");
+      expect(config.teamSlug).toBe("");
     });
   });
 

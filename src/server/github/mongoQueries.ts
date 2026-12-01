@@ -34,6 +34,9 @@ export interface InstantQueryResult {
   syncStatus: SyncReadiness;
 }
 
+export const GITHUB_ORG_NOT_CONFIGURED =
+  "No GitHub org configured. Set SOS_GITHUB_ORG (or Settings → GitHub) and SOS_GITHUB_TOKEN.";
+
 // --- Main entry point ---
 
 export async function executeInstantQueryFromMongo(
@@ -47,6 +50,7 @@ export async function executeInstantQueryFromMongo(
 ): Promise<InstantQueryResult> {
   const config = await resolveGitHubConfig();
   const org = (params.org || config.org).toLowerCase();
+  if (!org) throw new Error(GITHUB_ORG_NOT_CONFIGURED);
   const username = (params.githubUsername || config.username || "").toLowerCase();
   const teamSlug = params.team_slug || config.teamSlug;
 

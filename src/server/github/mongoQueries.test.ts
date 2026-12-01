@@ -1,5 +1,22 @@
-import { describe, expect, it } from "vitest";
-import { parseTimeRange } from "./mongoQueries.js";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../githubSync/githubConfig.js", () => ({
+  resolveGitHubConfig: vi.fn().mockResolvedValue({ org: "", teamSlug: "", username: "" }),
+}));
+
+import {
+  executeInstantQueryFromMongo,
+  GITHUB_ORG_NOT_CONFIGURED,
+  parseTimeRange,
+} from "./mongoQueries.js";
+
+describe("executeInstantQueryFromMongo", () => {
+  it("fails with a setup hint when no org is configured", async () => {
+    await expect(executeInstantQueryFromMongo("my_open_prs", {})).rejects.toThrow(
+      GITHUB_ORG_NOT_CONFIGURED,
+    );
+  });
+});
 
 describe("parseTimeRange", () => {
   it("defaults to 7 days when no input", () => {
