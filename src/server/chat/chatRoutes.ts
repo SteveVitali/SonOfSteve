@@ -4,6 +4,7 @@ import { createLogger } from "../../shared/logger.js";
 import { slackToMarkdown } from "../../shared/slackMarkdown.js";
 import type { ServerConfig } from "../config.js";
 import { onInteractionComplete } from "../memory/index.js";
+import { primaryOwnerId } from "../memory/memoryOwner.js";
 import type { CommandContext } from "../slack/commandExecutor.js";
 import { executeCommand } from "../slack/commandExecutor.js";
 import type { ThreadMessage } from "../slack/messageRouter.js";
@@ -27,11 +28,14 @@ function pstr(v: unknown): string {
 
 export function createChatRoutes(config: ServerConfig): Router {
   const router = Router();
+  // Web chat is the owner: memory and conversations live under the primary
+  // owner ID (Slack owner, else Discord owner, else a web-only owner key).
+  const webOwner = primaryOwnerId(config);
 
   // POST /api/web/chats — create a new conversation
   router.post("/", async (_req: Request, res: Response) => {
     try {
-      const conversation = await createConversation(config.slackJobOwner);
+      const conversation = await createConversation(webOwner);
       res.json({ conversation });
     } catch (err: unknown) {
       log.error("Create conversation error", { error: (err as Error).message });
@@ -44,7 +48,7 @@ export function createChatRoutes(config: ServerConfig): Router {
     try {
       const limit = Math.min(parseInt(String(req.query.limit || "50"), 10), 100);
       const offset = parseInt(String(req.query.offset || "0"), 10);
-      const { conversations, total } = await listConversations(config.slackJobOwner, limit, offset);
+      const { conversations, total } = await listConversations(webOwner, limit, offset);
       res.json({ conversations, total });
     } catch (err: unknown) {
       log.error("List conversations error", { error: (err as Error).message });
@@ -94,21 +98,21 @@ export function createChatRoutes(config: ServerConfig): Router {
       const threadMessages: ThreadMessage[] = conversation.messages
         .filter((m) => m.role !== "system")
         .map((m) => ({
-          user: m.role === "user" ? config.slackJobOwner : "bot",
+          user: m.role === "user" ? webOwner : "bot",
           text: m.text,
           ts: m.at.toISOString(),
           isBot: m.role === "assistant",
         }));
       // Add the current message
       threadMessages.push({
-        user: config.slackJobOwner,
+        user: webOwner,
         text: text.trim(),
         ts: new Date().toISOString(),
         isBot: false,
       });
 
       // Route through LLM
-      const action = await routeMessage(text.trim(), config.slackJobOwner, threadMessages);
+      const action = await routeMessage(text.trim(), webOwner, threadMessages);
       log.info("Chat routed", {
         conversation_id: conversation.conversation_id,
         command: action.command,
@@ -148,7 +152,7 @@ export function createChatRoutes(config: ServerConfig): Router {
       }
 
       onInteractionComplete({
-        owner: config.slackJobOwner,
+        owner: webOwner,
         source: "web_chat",
         sourceRef: { conversation_id: conversation.conversation_id },
         userMessage: text.trim(),

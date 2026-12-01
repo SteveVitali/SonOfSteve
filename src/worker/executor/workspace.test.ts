@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:child_process", () => ({
-  execSync: vi.fn(() => ""),
+  execFileSync: vi.fn(() => ""),
 }));
 
 vi.mock("node:fs", () => ({
@@ -16,13 +16,13 @@ vi.mock("./repoLock.js", () => ({
 
 const { ensureClone } = await import("./workspace.js");
 const { existsSync } = await import("node:fs");
-const { execSync } = await import("node:child_process");
+const { execFileSync } = await import("node:child_process");
 const { withRepoLock } = await import("./repoLock.js");
 
 describe("ensureClone", () => {
   beforeEach(() => {
     vi.mocked(existsSync).mockReturnValue(false);
-    vi.mocked(execSync).mockImplementation(() => "");
+    vi.mocked(execFileSync).mockImplementation(() => "");
   });
 
   afterEach(() => {
@@ -42,7 +42,9 @@ describe("ensureClone", () => {
     const result = await ensureClone("/workspace", repo);
 
     expect(result).toBe("/workspace/clones/my-repo");
-    const calls = vi.mocked(execSync).mock.calls.map((c) => c[0]);
+    const calls = vi
+      .mocked(execFileSync)
+      .mock.calls.map((c) => [c[0], ...((c[1] as string[]) ?? [])].join(" "));
     expect(calls.some((c) => (c as string).includes("git clone"))).toBe(true);
   });
 
@@ -59,7 +61,9 @@ describe("ensureClone", () => {
     const result = await ensureClone("/workspace", repo);
 
     expect(result).toBe("/workspace/clones/my-repo");
-    const calls = vi.mocked(execSync).mock.calls.map((c) => c[0]);
+    const calls = vi
+      .mocked(execFileSync)
+      .mock.calls.map((c) => [c[0], ...((c[1] as string[]) ?? [])].join(" "));
     expect(calls.some((c) => (c as string).includes("git fetch origin"))).toBe(true);
     expect(calls.some((c) => (c as string).includes("git clone"))).toBe(false);
   });
@@ -81,7 +85,7 @@ describe("ensureClone", () => {
 
   it("returns clone dir even if fetch throws (lock released)", async () => {
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("fetch failed");
     });
 

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { internalAuth, optionalBasicAuth } from "../auth/internalAuth.js";
+import { buildWebAuth, internalAuth } from "../auth/internalAuth.js";
 import { createChatRoutes } from "../chat/chatRoutes.js";
 import { createImageRoutes } from "../chat/imageStore.js";
 import type { ServerConfig } from "../config.js";
@@ -27,7 +27,10 @@ export function createRouter(
   router.use(
     "/api/worker",
     internalAuth(config.internalApiToken),
-    createWorkerRoutes(slackPoster, discordPoster),
+    createWorkerRoutes(slackPoster, discordPoster, {
+      slack: config.slackJobOwner,
+      discord: config.discordJobOwner,
+    }),
   );
   router.use("/api/worker/kb", internalAuth(config.internalApiToken), createKBWorkerRoutes());
   router.use(
@@ -36,20 +39,24 @@ export function createRouter(
     createContextWorkerRoutes(),
   );
 
-  // Image serving — no auth required (UUIDs are unguessable, images are immutable)
+  // Image serving: no token, because <img> tags (and Slack/Discord unfurls)
+  // can't send headers. Image IDs are random UUIDv4s (122 bits), so they can't
+  // be guessed or enumerated, and images are immutable.
   router.use("/api/web/images", createImageRoutes());
 
-  // Web routes — optional basic auth or Bearer token
-  const webAuth = config.webBasicAuthUser
-    ? optionalBasicAuth(config.webBasicAuthUser, config.webBasicAuthPass)
-    : internalAuth(config.internalApiToken);
+  // Web routes: optional Basic auth in front of the web token (Basic never
+  // replaces the token), plus a cross-site guard. Throws on half-set Basic auth.
+  const webAuth = buildWebAuth({
+    token: config.webApiToken,
+    basicUser: config.webBasicAuthUser,
+    basicPass: config.webBasicAuthPass,
+  });
 
   router.use("/api/web", webAuth, createWebRoutes(config));
   router.use("/api/web/chats", webAuth, createChatRoutes(config));
   router.use("/api/web/kb", webAuth, createKBWebRoutes());
   router.use("/api/web/memory", webAuth, createMemoryRoutes(config));
   router.use("/api/web/github", webAuth, createGitHubRoutes(config));
-  router.use("/api/web/memory", webAuth, createMemoryRoutes(config));
 
   return router;
 }

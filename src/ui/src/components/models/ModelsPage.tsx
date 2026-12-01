@@ -442,9 +442,14 @@ export function ModelsPage() {
             <input
               style={{ ...css.input, maxWidth: 280 }}
               type="password"
+              autoComplete="off"
               value={provider.api_key || ""}
               onChange={(e) => handleProviderChange("api_key", e.target.value)}
-              placeholder="sk-..."
+              placeholder={
+                (provider as { api_key_set?: boolean }).api_key_set
+                  ? "•••••••• (stored; leave blank to keep)"
+                  : "sk-..."
+              }
             />
           </div>
         </div>

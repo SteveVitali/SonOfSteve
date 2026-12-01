@@ -1,5 +1,11 @@
 import { createLogger } from "../../shared/logger.js";
 import type { JobAttachment } from "../../shared/types.js";
+import {
+  checkChatAccess,
+  isChannelAllowed,
+  isTrustedUser,
+  RATE_LIMITED_REPLY,
+} from "../auth/chatAccess.js";
 import { onInteractionComplete } from "../memory/index.js";
 import { executeCommand } from "../slack/commandExecutor.js";
 import type { ThreadMessage } from "../slack/messageRouter.js";
@@ -142,9 +148,30 @@ export function createDiscordMentionHandler(config: DiscordConfig, discordPoster
     // In Discord, threadId is the thread channel; if not in a thread, use the message's channel
     const threadId = event.threadId ?? event.channelId;
 
+    // Channel allowlist (thread or parent channel), rate limit, trust.
+    const owner = config.discordJobOwner;
+    const access = checkChatAccess({
+      userId: event.userId,
+      ownerId: owner,
+      // A thread counts as allowed if either it or its parent channel is listed.
+      channelId: isChannelAllowed(threadId) ? threadId : event.channelId,
+    });
+    if (!access.ok) {
+      log.info("Ignoring mention", {
+        reason: access.reason,
+        user: event.userId,
+        event_id: eventId,
+      });
+      return { reply: access.reason === "rate_limited" ? RATE_LIMITED_REPLY : "" };
+    }
+    const { trusted } = access;
+    const isOwner = owner !== "" && event.userId === owner;
+    const trustedUser = (userId: string) => isTrustedUser(userId, owner);
+
     const ctx = {
       userId: event.userId,
-      ownerId: config.discordJobOwner,
+      ownerId: owner,
+      trusted,
       source: "discord" as const,
       eventId,
       discord: {
@@ -169,14 +196,16 @@ export function createDiscordMentionHandler(config: DiscordConfig, discordPoster
       );
       if (messages.length > 0) threadMessages = messages;
 
-      // Download files from thread, newest-first, up to budget
-      const downloaded = await downloadThreadAttachments(
-        discordPoster,
-        rawMessages,
-        config.maxAttachmentSizeMb,
-      );
-      if (downloaded.length > 0) attachments = downloaded;
-    } else if (event.files && event.files.length > 0 && discordPoster) {
+      // Download files from thread, newest-first, up to budget (trusted senders only)
+      if (trusted) {
+        const downloaded = await downloadThreadAttachments(
+          discordPoster,
+          rawMessages,
+          config.maxAttachmentSizeMb,
+        );
+        if (downloaded.length > 0) attachments = downloaded;
+      }
+    } else if (trusted && event.files && event.files.length > 0 && discordPoster) {
       // Top-level message with files — build a synthetic message list
       const eventFiles: DiscordFileInfo[] = event.files
         .filter((f) => f.url)
@@ -202,11 +231,47 @@ export function createDiscordMentionHandler(config: DiscordConfig, discordPoster
 
     try {
       // Route through LLM to classify intent and generate response
-      const action = await routeMessage(cleanText, event.userId, threadMessages, attachments);
+      const action = await routeMessage(cleanText, event.userId, threadMessages, attachments, {
+        trusted,
+        isTrustedUser: trustedUser,
+      });
       log.info("Routed action", { command: action.command, event_id: eventId });
 
       if (action.command === "no_op") {
         log.info("LLM chose no_op", { reason: action.args.reason, event_id: eventId });
+        // Memory belongs to the owner: only the owner's own messages are recorded.
+        if (isOwner)
+          onInteractionComplete({
+            owner: config.discordJobOwner,
+            source: "discord",
+            sourceRef: {
+              channel_id: event.channelId,
+              thread_id: event.threadId,
+              message_id: event.messageId,
+            },
+            userMessage: cleanText,
+            routedAction: "no_op",
+            actionArgs: action.args,
+            responseSummary: "",
+          }).catch((err) =>
+            log.warn("Memory episode recording failed", { error: (err as Error).message }),
+          );
+        return { reply: "" };
+      }
+
+      // Execute the command (pass attachments + github config for job creation)
+      const result = await executeCommand(action, {
+        ...ctx,
+        attachments,
+        untrustedThreadContext:
+          threadMessages?.some((m) => !m.isBot && !trustedUser(m.user)) ?? false,
+        githubUsername: config.githubUsername || undefined,
+        githubOrg: config.githubOrg || undefined,
+        githubTeamSlug: config.githubTeamSlug || undefined,
+      });
+      log.info("Command executed", { action: result.actionTaken, event_id: eventId });
+
+      if (isOwner)
         onInteractionComplete({
           owner: config.discordJobOwner,
           source: "discord",
@@ -216,41 +281,13 @@ export function createDiscordMentionHandler(config: DiscordConfig, discordPoster
             message_id: event.messageId,
           },
           userMessage: cleanText,
-          routedAction: "no_op",
+          routedAction: action.command,
           actionArgs: action.args,
-          responseSummary: "",
+          responseSummary: result.reply.slice(0, 500),
+          taskId: result.taskId,
         }).catch((err) =>
           log.warn("Memory episode recording failed", { error: (err as Error).message }),
         );
-        return { reply: "" };
-      }
-
-      // Execute the command (pass attachments + github config for job creation)
-      const result = await executeCommand(action, {
-        ...ctx,
-        attachments,
-        githubUsername: config.githubUsername || undefined,
-        githubOrg: config.githubOrg || undefined,
-        githubTeamSlug: config.githubTeamSlug || undefined,
-      });
-      log.info("Command executed", { action: result.actionTaken, event_id: eventId });
-
-      onInteractionComplete({
-        owner: config.discordJobOwner,
-        source: "discord",
-        sourceRef: {
-          channel_id: event.channelId,
-          thread_id: event.threadId,
-          message_id: event.messageId,
-        },
-        userMessage: cleanText,
-        routedAction: action.command,
-        actionArgs: action.args,
-        responseSummary: result.reply.slice(0, 500),
-        taskId: result.taskId,
-      }).catch((err) =>
-        log.warn("Memory episode recording failed", { error: (err as Error).message }),
-      );
 
       return { reply: result.reply, images: result.images };
     } catch (err: unknown) {

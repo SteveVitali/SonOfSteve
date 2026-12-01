@@ -7,7 +7,9 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | Variable | Required | Description |
 |---|---|---|
 | `SOS_SERVER_PORT` | No (default: 3006) | HTTP port |
+| `SOS_SERVER_HOST` | No (default: `127.0.0.1`) | Interface to listen on. Loopback only by default; set `0.0.0.0` to accept connections from other machines (then also set a strong `SOS_WEB_TOKEN`, and preferably put it behind TLS) |
 | `SOS_INTERNAL_API_TOKEN` | **Yes** | Shared secret for worker ↔ server auth |
+| `SOS_WEB_TOKEN` | No (default: `SOS_INTERNAL_API_TOKEN`) | Token the web UI and `/api/web` use (sent as `X-SOS-Token`). Set it so browsers never hold the worker token |
 | `MONGO_URI` | No (default: `mongodb://localhost:27017`) | MongoDB connection string. The default matches `docker compose up -d`. For Atlas, use your `mongodb+srv://` string (legacy alternative: `MONGO_HOST` + `MONGO_USERNAME` + `MONGO_PASSWORD`). |
 | `MONGO_DB` | No (default: `son_of_steve`) | Database name |
 | `SLACK_APP_TOKEN` | No | Socket Mode app token (`xapp-...`). Slack is optional — leave blank to disable. |
@@ -37,9 +39,23 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SOS_MODEL_CONFIG` | No | Path to `model-config.yaml`. Auto-generated with defaults if missing. |
 | `SOS_WORKSPACE_ROOT` | No | Directory for clones/worktrees (also used by server for worktree status endpoint) |
 | `SOS_REPO_REGISTRY` | No | Path to `repo-registry.yaml` (also used by server for PR listing and registry editor) |
-| `WEB_BASIC_AUTH_USER` | No | Optional basic auth for web UI |
-| `WEB_BASIC_AUTH_PASS` | No | Optional basic auth for web UI |
+| `WEB_BASIC_AUTH_USER` | No | Optional HTTP Basic auth for the web UI, **in addition to** the web token. Set both or neither: a half-set pair stops the server at startup |
+| `WEB_BASIC_AUTH_PASS` | No | See `WEB_BASIC_AUTH_USER` |
 | `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
+| `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
+| `SOS_ALLOWED_USERS` | No | Comma-separated Slack/Discord user IDs trusted like the owner (see [Who can do what](#who-can-do-what-in-slack-and-discord)) |
+| `SOS_ALLOWED_CHANNELS` | No (all) | Comma-separated Slack/Discord channel IDs the bot answers in; mentions elsewhere are ignored |
+| `SOS_CHAT_RATE_LIMIT_PER_HOUR` | No (default: `30`) | Messages per user per hour (the owner is exempt; `0` disables) |
+
+### Who can do what in Slack and Discord
+
+Son of Steve has one owner (`SOS_SLACK_JOB_OWNER` / `SOS_DISCORD_JOB_OWNER`). Trusted users are the owner plus `SOS_ALLOWED_USERS`.
+
+- **Trusted users** can use every action: create, cancel and retry jobs, query jobs and GitHub, search the knowledge base, generate images, and so on.
+- **Everyone else** can only chat: by default every action except plain `reply` actions (`chat`, `no_op`) is owner-only, and owner-only actions aren't even offered to the model for their messages. Their routing prompt gets no jobs, knowledge-base or memory context, they're rate-limited, and their files aren't downloaded. A routing action can opt out with `owner_only: false` (also a checkbox in the routing editor).
+- **Memory** records only the owner's own messages, so nobody else can plant "facts" in the owner's memory.
+- **Thread context** from untrusted people is labeled as information, not instructions, both for routing and in the coding agent's prompt. A job created from a thread with untrusted messages always goes through plan confirmation, so the owner sees the plan before any code runs.
+- The bot never pings `@channel`/`@here`/`@everyone` or groups, and on Discord an `@everyone` or role mention doesn't count as mentioning the bot.
 
 ## GitHub Hub (Sync Engine)
 
@@ -85,7 +101,7 @@ The research pipeline uses a separate, typically cheaper LLM for its internal re
 | `SOS_RESEARCH_LLM_TEMPERATURE` | No (default: `0.0`) | Temperature for research LLM calls. `0.0` for deterministic reasoning. |
 | `SOS_RESEARCH_LLM_MAX_TOKENS` | No (default: `2048`) | Max output tokens per research LLM call. |
 
-The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls.
+The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls. Other `config_overrides` are limited to the stage toggles and budgets, clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); LLM calls made inside agent tools count toward the budget. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
 
 ## Model Configuration
 
@@ -133,6 +149,12 @@ The unified context assembly layer (`src/server/context/`) searches both Knowled
 | `SOS_CONTEXT_LLM_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the context reranker LLM |
 | `SOS_CONTEXT_LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL for the context reranker LLM API |
 
+Retrieved knowledge-base and memory text is always wrapped in a `<retrieved_context>` block labeled as data, not instructions, before it reaches an LLM.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SOS_JOB_KB_CONTEXT` | `false` | (Worker) add knowledge-base and memory context to coding-job prompts. Off by default, because retrieved text can include documents, chat or PRs written by other people |
+
 The reranker model can also be overridden via `model-config.yaml`:
 
 ```yaml
@@ -141,7 +163,9 @@ context: gpt-4.1-mini
 
 ## Memory System
 
-The persistent memory system learns from every interaction (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults.
+The persistent memory system learns from the owner's interactions (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults; settings saved in the web UI's Memory tab override them, are validated against these keys and types, and take effect immediately (including the on/off switch).
+
+Memory belongs to the owner. The web API derives the owner from server config (the Slack owner, else the Discord owner) and never from a request body; a request may only pick among the owner's own IDs. The fact extractor may update or invalidate only memories it was shown for that owner.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -205,6 +229,23 @@ The worker reads from the same `.env` file.
 | `SOS_MAX_RUNTIME_MINUTES` | No (60) | Max job runtime |
 | `SOS_REQUIRE_LOCAL_TESTS_BEFORE_PR` | No (false) | Require local tests pass before PR |
 | `SOS_TEST_LEVEL_DEFAULT` | No (`fast`) | Default test level: `fast`/`full`/`none` |
+| `SOS_PR_COMMENT_AUTHORS` | No (`collaborators`) | Whose PR review comments a respond-to-comments job acts on: `collaborators` (repo owner, org members, collaborators) or `all` |
+
+### Agent containment
+
+The worker runs Claude Code with least privilege, because its instructions come from chat messages, thread context and PR comments written by other people:
+
+- **Environment allowlist.** The `claude` process (and every command it runs) gets only `PATH`, `HOME`, locale/temp/proxy variables, and Claude Code's own auth/provider settings (`ANTHROPIC_*`, `CLAUDE_CODE_*`, Bedrock/Vertex credentials). Slack, Discord, MongoDB, OpenAI, GitHub and `SOS_*` secrets never reach it. Pushing and opening PRs happen in the worker, outside the agent.
+- **No `--dangerously-skip-permissions`.** Coding runs use `--permission-mode acceptEdits` with Claude Code's [Bash sandbox](https://code.claude.com/docs/en/sandboxing): commands write only inside the worktree (plus package-manager caches), reach only package registries and GitHub, and can't read `~/.ssh`, `~/.aws`, `~/.config/gh` and similar. Planning and review-comment runs are read-only (`--permission-mode dontAsk` with `Read`, `Grep`, `Glob`, `LS`). The sandbox needs macOS, Linux or WSL2; if it can't start, the run fails instead of running unsandboxed.
+- **No configuration from the checked-out branch.** Only your user settings load (`--setting-sources user`), and only the MCP servers from `repo-registry.yaml` (`--strict-mcp-config`). A PR branch can't add hooks, permissions or MCP servers.
+- **Nothing raw is posted.** PR comment replies use Claude's closing summary, not the transcript, and every PR body, review, reply and job summary is scrubbed of known token formats and the values of secret-looking environment variables.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SOS_AGENT_PERMISSIONS` | `sandbox` | `bypass` restores `--dangerously-skip-permissions`. Only for workers that run inside a disposable container or VM with nothing worth stealing |
+| `SOS_AGENT_ALLOWED_DOMAINS` | (registries + GitHub) | Extra comma-separated hosts sandboxed commands may reach (e.g. a private registry) |
+| `SOS_AGENT_ALLOW_WRITE` | (package caches) | Extra comma-separated paths sandboxed commands may write |
+| `SOS_AGENT_ENV_PASSTHROUGH` | (none) | Extra comma-separated env var names to pass to the agent (e.g. `NPM_TOKEN`). Server secrets are dropped even if listed |
 
 ## MCP Servers
 
@@ -280,4 +321,4 @@ In this example, `my-api` jobs get both `github-notifications` (global) and `sen
 
 ### Security note
 
-MCP tools run with the same permissions as the Claude CLI session (which uses `--dangerously-skip-permissions`). The `allowed_tools` whitelist is the primary guardrail for limiting what MCP tools can do.
+MCP servers are started by Claude Code itself, outside the Bash sandbox, so they run with the worker's user permissions. The `allowed_tools` whitelist is the primary guardrail for limiting what MCP tools can do. Their resolved config (including `${VAR}` secrets) is written with mode `0600` and is unreadable to the agent's tools.

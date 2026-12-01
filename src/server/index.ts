@@ -104,7 +104,10 @@ async function main() {
   let discordClient: Awaited<ReturnType<typeof createDiscordClient>> | undefined;
   if (discordEnabled) {
     try {
-      discordClient = await createDiscordClient(config.discordBotToken);
+      discordClient = await createDiscordClient(
+        config.discordBotToken,
+        config.discordNotifyUser || undefined,
+      );
       discordPoster = createDiscordPoster(discordClient, config.discordNotifyUser || undefined);
       initDiscordUserResolver(discordClient);
     } catch (err: unknown) {
@@ -232,8 +235,8 @@ async function main() {
     });
   });
 
-  const httpServer = app.listen(config.port, () => {
-    log.info(`Server listening on port ${config.port}`);
+  const httpServer = app.listen(config.port, config.host, () => {
+    log.info(`Server listening on ${config.host}:${config.port}`);
   });
 
   // Attach WebSocket server for worker log streaming

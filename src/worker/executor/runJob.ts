@@ -1,8 +1,9 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createLogger } from "../../shared/logger.js";
 import { computeTokenCost } from "../../shared/modelPricing.js";
 import { slugify } from "../../shared/slug.js";
 import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
 import { EventEmitter } from "../events.js";
@@ -32,10 +33,11 @@ function runLocalChecks(
   const results: string[] = [];
   let allOk = true;
 
-  // Lint
-  if (commands.lint) {
+  // Lint (argv arrays from the repo registry, run without a shell)
+  if (commands.lint && commands.lint.length > 0) {
     try {
-      const out = execSync(commands.lint.join(" "), {
+      const [lintBin, ...lintArgs] = commands.lint;
+      const out = execFileSync(lintBin, lintArgs, {
         cwd: worktreePath,
         encoding: "utf-8",
         timeout: 120_000,
@@ -51,9 +53,10 @@ function runLocalChecks(
 
   // Tests
   const testCmd = level === "full" ? commands.test_full : commands.test_fast;
-  if (testCmd) {
+  if (testCmd && testCmd.length > 0) {
     try {
-      const out = execSync(testCmd.join(" "), {
+      const [testBin, ...testArgs] = testCmd;
+      const out = execFileSync(testBin, testArgs, {
         cwd: worktreePath,
         encoding: "utf-8",
         timeout: 300_000,
@@ -244,8 +247,9 @@ export async function runJob(
         const messages = await api.fetchSlackThread(job.slack.channel_id, job.slack.thread_ts);
         if (messages.length > 0) {
           threadContext = messages
+            // Mark messages from people who can't direct the bot (see auth/chatAccess.ts).
             // biome-ignore lint/suspicious/noExplicitAny: dynamic type
-            .map((m: any) => `[${m.user}]: ${m.text}`)
+            .map((m: any) => `[${m.user}${m.trusted === false ? " · untrusted" : ""}]: ${m.text}`)
             .join("\n")
             .slice(0, 5000);
         }
@@ -256,65 +260,71 @@ export async function runJob(
 
     // 4) Fetch unified context (KB + Memory) via context assembly layer.
     //    Falls back to legacy KB-only research pipeline if unified endpoint unavailable.
+    //    Opt-in (SOS_JOB_KB_CONTEXT=true): retrieved text may come from other people.
     let kbContext: string | undefined;
-    try {
-      const scope = job.plan?.summary ? "create_job" : "agent_task";
-      const unified = await api.getUnifiedContext({
-        query: job.task_text,
-        owner: job.requested_by || "system",
-        scopes: [scope, "all"],
-        allowDeep: false, // Workers use fast path for latency
-      });
-      if (unified.context) {
-        kbContext = unified.context;
-        log.info("Unified context fetched for job", {
-          task_id: job.task_id,
-          kb_items: unified.metadata.kb_items_used,
-          memory_items: unified.metadata.memory_items_used,
-          reranker: unified.metadata.reranker_called,
-          duration_ms: unified.metadata.total_duration_ms,
-        });
-      }
-    } catch {
-      // Fall back to legacy KB-only research pipeline
+    if (config.jobKbContext) {
       try {
         const scope = job.plan?.summary ? "create_job" : "agent_task";
-        const research = await api.researchKnowledgeBases({
+        const unified = await api.getUnifiedContext({
           query: job.task_text,
+          owner: job.requested_by || "system",
           scopes: [scope, "all"],
-          strategy: "deep",
-          consumer: { type: "worker_job", id: job.task_id },
+          allowDeep: false, // Workers use fast path for latency
         });
-        if (research.context) {
-          kbContext = research.context;
-          log.info("KB research context fetched for job (legacy fallback)", {
+        if (unified.context) {
+          kbContext = unified.context;
+          log.info("Unified context fetched for job", {
             task_id: job.task_id,
-            session_id: research.session_id,
-            chunks: research.metrics.chunks_used,
+            kb_items: unified.metadata.kb_items_used,
+            memory_items: unified.metadata.memory_items_used,
+            reranker: unified.metadata.reranker_called,
+            duration_ms: unified.metadata.total_duration_ms,
           });
         }
       } catch {
-        // Fall back to simple search
+        // Fall back to legacy KB-only research pipeline
         try {
           const scope = job.plan?.summary ? "create_job" : "agent_task";
-          const kbResults = await api.searchKnowledgeBases(job.task_text, [scope, "all"]);
-          if (kbResults.length > 0) {
-            kbContext = kbResults
-              .map(
-                (r) =>
-                  `[${r.kb_name}${r.metadata.section ? ` > ${r.metadata.section}` : ""}] (${r.source_file}, score: ${r.score.toFixed(2)}):\n${r.content}`,
-              )
-              .join("\n\n---\n\n");
-            log.info("KB context fetched via simple search fallback", {
+          const research = await api.researchKnowledgeBases({
+            query: job.task_text,
+            scopes: [scope, "all"],
+            strategy: "deep",
+            consumer: { type: "worker_job", id: job.task_id },
+          });
+          if (research.context) {
+            kbContext = research.context;
+            log.info("KB research context fetched for job (legacy fallback)", {
               task_id: job.task_id,
-              chunks: kbResults.length,
+              session_id: research.session_id,
+              chunks: research.metrics.chunks_used,
             });
           }
         } catch {
-          // Non-fatal
+          // Fall back to simple search
+          try {
+            const scope = job.plan?.summary ? "create_job" : "agent_task";
+            const kbResults = await api.searchKnowledgeBases(job.task_text, [scope, "all"]);
+            if (kbResults.length > 0) {
+              kbContext = kbResults
+                .map(
+                  (r) =>
+                    `[${r.kb_name}${r.metadata.section ? ` > ${r.metadata.section}` : ""}] (${r.source_file}, score: ${r.score.toFixed(2)}):\n${r.content}`,
+                )
+                .join("\n\n---\n\n");
+              log.info("KB context fetched via simple search fallback", {
+                task_id: job.task_id,
+                chunks: kbResults.length,
+              });
+            }
+          } catch {
+            // Non-fatal
+          }
         }
       }
     }
+
+    // Delimit retrieved text as data, whichever path produced it.
+    if (kbContext) kbContext = wrapUntrustedContext(kbContext);
 
     // 5) Run Claude Code CLI
     await checkCanceled();

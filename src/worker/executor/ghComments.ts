@@ -1,5 +1,6 @@
-import { execFileSync, execSync } from "node:child_process";
 import { createLogger } from "../../shared/logger.js";
+import { redactSecrets } from "../../shared/redact.js";
+import { assertSafeRef, gh, ghGraphql, parseGitHubPrUrl } from "./safeExec.js";
 
 const log = createLogger("worker:ghComments");
 
@@ -7,7 +8,33 @@ export interface ReviewComment {
   id: string;
   body: string;
   author: string;
+  /** GitHub's relationship of the author to the repo (OWNER, MEMBER, COLLABORATOR, …). */
+  authorAssociation: string;
   diffHunk: string;
+}
+
+/** Associations trusted to steer the agent by default. */
+const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+/**
+ * Keep only comments the agent should act on. By default that's comments from
+ * the repo's owner, org members and collaborators: anyone can comment on a
+ * public PR, and those comments become instructions to the agent.
+ * SOS_PR_COMMENT_AUTHORS=all restores the old behavior.
+ */
+export function filterTrustedThreads(
+  threads: ReviewThread[],
+  mode: string | undefined = process.env.SOS_PR_COMMENT_AUTHORS,
+): { threads: ReviewThread[]; droppedComments: number } {
+  if (mode === "all") return { threads, droppedComments: 0 };
+  let droppedComments = 0;
+  const kept: ReviewThread[] = [];
+  for (const t of threads) {
+    const comments = t.comments.filter((c) => TRUSTED_ASSOCIATIONS.has(c.authorAssociation));
+    droppedComments += t.comments.length - comments.length;
+    if (comments.length > 0) kept.push({ ...t, comments });
+  }
+  return { threads: kept, droppedComments };
 }
 
 export interface ReviewThread {
@@ -24,34 +51,35 @@ export interface ParsedPrUrl {
   number: number;
 }
 
-/** Parse a GitHub PR URL into owner, repo, and PR number. */
+/**
+ * Parse a GitHub PR URL into owner, repo, and PR number.
+ * Handles https://github.com/OWNER/REPO/pull/123 (optionally with a trailing path).
+ */
 export function parsePrUrl(prUrl: string): ParsedPrUrl {
-  // Handles: https://github.com/OWNER/REPO/pull/123
-  const match = prUrl.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
-  if (!match) {
-    throw new Error(`Cannot parse GitHub PR URL: ${prUrl}`);
-  }
-  return { owner: match[1], repo: match[2], number: Number(match[3]) };
+  return parseGitHubPrUrl(prUrl);
 }
 
-/** Get the head branch name from a PR URL. */
+/** Read one field of a PR via `gh pr view`. */
+function prField(prUrl: string, field: "headRefName" | "baseRefName"): string {
+  parsePrUrl(prUrl); // only well-formed github.com PR URLs reach gh
+  return gh(["pr", "view", prUrl, "--json", field, "-q", `.${field}`], { timeoutMs: 30_000 });
+}
+
+/**
+ * Get the head branch name from a PR URL. Anyone who can open a PR picks this
+ * name, so it is validated before it is used in any git command.
+ */
 export function getPrBranch(prUrl: string): string {
-  const result = execSync(`gh pr view "${prUrl}" --json headRefName -q .headRefName`, {
-    encoding: "utf-8",
-    timeout: 30_000,
-  }).trim();
+  const result = prField(prUrl, "headRefName");
   if (!result) throw new Error(`Could not determine branch for PR: ${prUrl}`);
-  return result;
+  return assertSafeRef(result, "PR head branch");
 }
 
 /** Get the base branch name from a PR URL. */
 export function getPrBaseBranch(prUrl: string): string {
-  const result = execSync(`gh pr view "${prUrl}" --json baseRefName -q .baseRefName`, {
-    encoding: "utf-8",
-    timeout: 30_000,
-  }).trim();
+  const result = prField(prUrl, "baseRefName");
   if (!result) throw new Error(`Could not determine base branch for PR: ${prUrl}`);
-  return result;
+  return assertSafeRef(result, "PR base branch");
 }
 
 /** Fetch all unresolved review threads for a PR via GitHub GraphQL API. */
@@ -59,9 +87,9 @@ export function fetchUnresolvedThreads(prUrl: string): ReviewThread[] {
   const { owner, repo, number } = parsePrUrl(prUrl);
 
   const query = `
-    query {
-      repository(owner: "${owner}", name: "${repo}") {
-        pullRequest(number: ${number}) {
+    query($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) {
           reviewThreads(first: 100) {
             nodes {
               id
@@ -74,6 +102,7 @@ export function fetchUnresolvedThreads(prUrl: string): ReviewThread[] {
                   id
                   body
                   author { login }
+                  authorAssociation
                   diffHunk
                 }
               }
@@ -84,15 +113,11 @@ export function fetchUnresolvedThreads(prUrl: string): ReviewThread[] {
     }
   `;
 
-  const raw = execSync(`gh api graphql -f query='${query.replace(/'/g, "'\\''")}'`, {
-    encoding: "utf-8",
-    timeout: 30_000,
-  });
-
-  const data = JSON.parse(raw);
+  // biome-ignore lint/suspicious/noExplicitAny: dynamic GraphQL response
+  const data = ghGraphql<any>(query, { owner, repo, number });
   const threads = data?.data?.repository?.pullRequest?.reviewThreads?.nodes;
   if (!Array.isArray(threads)) {
-    log.warn("Unexpected GraphQL response shape", { raw: raw.slice(0, 500) });
+    log.warn("Unexpected GraphQL response shape", { raw: JSON.stringify(data).slice(0, 500) });
     return [];
   }
 
@@ -104,6 +129,7 @@ export function fetchUnresolvedThreads(prUrl: string): ReviewThread[] {
       id: c.id,
       body: c.body,
       author: c.author?.login || "unknown",
+      authorAssociation: c.authorAssociation || "NONE",
       diffHunk: c.diffHunk || "",
     }));
     if (comments.length === 0) continue;
@@ -135,8 +161,9 @@ export interface ReviewCommentInput {
  * Post a pull request review with inline comments via GitHub GraphQL API.
  * Uses the `addPullRequestReview` mutation to create a review with comments.
  *
- * All `gh` invocations use `execFileSync` (no shell) so that review comment
- * bodies containing quotes, backticks, or other metacharacters are safe.
+ * Every value travels as a GraphQL variable in a JSON body on stdin, so
+ * review comment bodies containing quotes, backticks, or other
+ * metacharacters are safe.
  */
 export function createPullRequestReview(
   prUrl: string,
@@ -157,23 +184,8 @@ export function createPullRequestReview(
       }
     }
   `;
-  const prRaw = execFileSync(
-    "gh",
-    [
-      "api",
-      "graphql",
-      "-f",
-      `query=${prQuery}`,
-      "-f",
-      `owner=${owner}`,
-      "-f",
-      `repo=${repo}`,
-      "-F",
-      `number=${number}`,
-    ],
-    { encoding: "utf-8", timeout: 30_000 },
-  );
-  const prData = JSON.parse(prRaw);
+  // biome-ignore lint/suspicious/noExplicitAny: dynamic GraphQL response
+  const prData = ghGraphql<any>(prQuery, { owner, repo, number });
   const prId = prData?.data?.repository?.pullRequest?.id;
   const commitOid = prData?.data?.repository?.pullRequest?.headRefOid;
   if (!prId || !commitOid) {
@@ -185,9 +197,9 @@ export function createPullRequestReview(
     path: c.path,
     line: c.line,
     side: c.side || "RIGHT",
-    body: c.body.slice(0, 65_000),
+    body: redactSecrets(c.body).slice(0, 65_000),
   }));
-  const safeReviewBody = reviewBody.slice(0, 65_000);
+  const safeReviewBody = redactSecrets(reviewBody).slice(0, 65_000);
 
   // 3) Post the review via addPullRequestReview mutation
   const mutation = `
@@ -208,26 +220,9 @@ export function createPullRequestReview(
   `;
 
   try {
-    execFileSync(
-      "gh",
-      [
-        "api",
-        "graphql",
-        "-f",
-        `query=${mutation}`,
-        "-f",
-        `prId=${prId}`,
-        "-f",
-        `commitOid=${commitOid}`,
-        "-f",
-        `event=${event}`,
-        "-f",
-        `body=${safeReviewBody}`,
-        "-F",
-        `threads=${JSON.stringify(threads)}`,
-      ],
-      { encoding: "utf-8", timeout: 60_000 },
-    );
+    // Variables go in the JSON body, so `threads` arrives as a real array
+    // (gh's `-F threads=<json>` sent it as a string).
+    ghGraphql(mutation, { prId, commitOid, event, body: safeReviewBody, threads }, 60_000);
     log.info("Created pull request review", {
       prUrl,
       event,
@@ -243,19 +238,17 @@ export function createPullRequestReview(
 }
 
 export function replyToThread(prUrl: string, thread: ReviewThread, body: string): void {
-  // biome-ignore lint/correctness/noUnusedVariables: lint suppression
-  const { owner: _owner, repo: _repo, number: _number } = parsePrUrl(prUrl);
+  parsePrUrl(prUrl);
   const lastComment = thread.comments[thread.comments.length - 1];
   if (!lastComment) return;
 
-  // Use REST API to reply to the comment
-  // The comment ID from GraphQL is a node ID; we need the database ID for REST.
-  // Instead, use the GraphQL mutation which accepts the thread node ID directly.
+  // The GraphQL mutation takes the thread node ID directly (REST would need
+  // the comment's database ID).
   const mutation = `
-    mutation {
+    mutation($threadId: ID!, $body: String!) {
       addPullRequestReviewThreadReply(input: {
-        pullRequestReviewThreadId: "${thread.id}",
-        body: ${JSON.stringify(body)}
+        pullRequestReviewThreadId: $threadId,
+        body: $body
       }) {
         comment { id }
       }
@@ -263,10 +256,7 @@ export function replyToThread(prUrl: string, thread: ReviewThread, body: string)
   `;
 
   try {
-    execSync(`gh api graphql -f query='${mutation.replace(/'/g, "'\\''")}'`, {
-      encoding: "utf-8",
-      timeout: 30_000,
-    });
+    ghGraphql(mutation, { threadId: thread.id, body: redactSecrets(body).slice(0, 65_000) });
     log.info("Replied to review thread", {
       threadId: thread.id,
       path: thread.path,

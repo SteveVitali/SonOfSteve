@@ -1,6 +1,6 @@
 # API Reference
 
-All endpoints require authentication, with one exception: `GET /api/web/images/:id` (see [Image Endpoints](#image-endpoints-apiwebimages)). Worker endpoints use `Authorization: Bearer <SOS_INTERNAL_API_TOKEN>`. Web endpoints use the same Bearer token or optional HTTP Basic Auth.
+All endpoints require authentication, with two exceptions: `GET /api/health` and `GET /api/web/images/:id` (see [Image Endpoints](#image-endpoints-apiwebimages)). Worker endpoints use `Authorization: Bearer <SOS_INTERNAL_API_TOKEN>`. Web endpoints use `X-SOS-Token: <SOS_WEB_TOKEN>` (or `Authorization: Bearer <SOS_WEB_TOKEN>`; `SOS_WEB_TOKEN` defaults to the internal token). EventSource streams may pass `?token=` instead, since browsers can't set headers on them. If `WEB_BASIC_AUTH_USER`/`WEB_BASIC_AUTH_PASS` are set, web endpoints need valid HTTP Basic credentials **as well as** the token (send the token in `X-SOS-Token`). State-changing requests that a browser marks `Sec-Fetch-Site: cross-site` are refused.
 
 ## Worker Endpoints (`/api/worker`)
 

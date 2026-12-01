@@ -3,7 +3,7 @@ import type { RepoEntry } from "./repoRegistry.js";
 
 // Mock child_process and fs before importing the module
 vi.mock("node:child_process", () => ({
-  execSync: vi.fn(() => ""),
+  execFileSync: vi.fn(() => ""),
 }));
 
 vi.mock("node:fs", () => ({
@@ -25,7 +25,7 @@ vi.mock("./repoLock.js", () => ({
 // Import after mocks are set up
 const { worktreePool } = await import("./worktreePool.js");
 const { existsSync, readFileSync, readdirSync } = await import("node:fs");
-const { execSync } = await import("node:child_process");
+const { execFileSync } = await import("node:child_process");
 
 function makeRepo(overrides: Partial<RepoEntry> = {}): RepoEntry {
   return {
@@ -49,7 +49,7 @@ describe("WorktreePool", () => {
     // Default: existsSync returns true (worktree dir exists), readdirSync returns empty
     vi.mocked(existsSync).mockReturnValue(true);
     vi.mocked(readdirSync).mockReturnValue([]);
-    vi.mocked(execSync).mockImplementation(() => "");
+    vi.mocked(execFileSync).mockImplementation(() => "");
   });
 
   afterEach(() => {
@@ -105,9 +105,9 @@ describe("WorktreePool", () => {
 
       // Make the fetch inside resetWorktree throw (simulates git fetch failure)
       let callCount = 0;
-      vi.mocked(execSync).mockImplementation(() => {
+      vi.mocked(execFileSync).mockImplementation(() => {
         callCount++;
-        // The first execSync call in resetWorktree is git fetch — make it fail
+        // The first git call in resetWorktree is git fetch — make it fail
         if (callCount === 1) throw new Error("fetch failed");
         return "";
       });
@@ -120,7 +120,7 @@ describe("WorktreePool", () => {
       expect(worktreePool.isInUse("my-repo", "my-repo-n-1")).toBe(false);
 
       // A subsequent acquire should succeed (reset mocks first)
-      vi.mocked(execSync).mockImplementation(() => "");
+      vi.mocked(execFileSync).mockImplementation(() => "");
       const slot = await worktreePool.acquire(repo, "/tmp/clones/my-repo", "task-2", "sos/b2");
       expect(slot).not.toBeNull();
     });
@@ -178,10 +178,12 @@ describe("WorktreePool", () => {
       );
       expect(slot).not.toBeNull();
 
-      vi.mocked(execSync).mockClear();
+      vi.mocked(execFileSync).mockClear();
       await worktreePool.release("my-repo", slot?.slotName as string);
 
-      const calls = vi.mocked(execSync).mock.calls.map((c) => c[0]);
+      const calls = vi
+        .mocked(execFileSync)
+        .mock.calls.map((c) => [c[0], ...((c[1] as string[]) ?? [])].join(" "));
       // Should fetch origin main
       expect(calls.some((c) => (c as string).includes("git fetch origin main"))).toBe(true);
       // Should checkout base branch
@@ -203,7 +205,7 @@ describe("WorktreePool", () => {
       expect(slot).not.toBeNull();
 
       // Make git commands fail during release
-      vi.mocked(execSync).mockImplementation(() => {
+      vi.mocked(execFileSync).mockImplementation(() => {
         throw new Error("git failed");
       });
 
