@@ -1,4 +1,3 @@
-import { execSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -12,6 +11,7 @@ import path from "node:path";
 import { createLogger } from "../../shared/logger.js";
 import { withRepoLock } from "./repoLock.js";
 import type { RepoEntry } from "./repoRegistry.js";
+import { assertSafeRef, git } from "./safeExec.js";
 
 const LOCKFILE_NAME = ".sos-lock";
 
@@ -62,6 +62,11 @@ function removeLockfile(worktreePath: string): void {
 const log = createLogger("worker:worktreePool");
 
 /** Canonical local branch name for a worktree slot at rest. Never pushed to remote. */
+/** The repo's default branch, validated before it reaches git. */
+function defaultBranch(repo: RepoEntry): string {
+  return assertSafeRef(repo.default_branch, "default branch");
+}
+
 function baseBranchName(slotName: string): string {
   return `worktree/${slotName}-base`;
 }
@@ -379,16 +384,13 @@ class WorktreePoolImpl {
     mkdirSync(path.dirname(worktreePath), { recursive: true });
 
     // Prune stale worktree references before adding
-    this.gitExec("git worktree prune", clonePath);
+    this.gitExec(["worktree", "prune"], clonePath);
 
     log.info("Creating worktree slot", { slotName, worktreePath, branch, baseBranch: base });
-    this.gitExec(
-      `git worktree add ${worktreePath} -b ${base} origin/${repo.default_branch}`,
-      clonePath,
-    );
+    this.addWorktree(clonePath, worktreePath, base, repo);
 
     // Create the feature branch from the base
-    this.gitExec(`git checkout -b ${branch}`, worktreePath);
+    this.gitExec(["checkout", "-b", assertSafeRef(branch)], worktreePath);
 
     return { slotName, slotIndex, worktreePath, repoId: repo.id };
   }
@@ -408,10 +410,10 @@ class WorktreePoolImpl {
       log.info("Removing stale worktree directory", { worktreePath });
       rmSync(worktreePath, { recursive: true, force: true });
     }
-    this.gitExec("git worktree prune", clonePath);
+    this.gitExec(["worktree", "prune"], clonePath);
 
     // Fetch the remote branch (serialized per-repo)
-    await this.fetchUnderLock(repo.id, `git fetch origin ${remoteBranch}`, clonePath);
+    await this.fetchUnderLock(repo.id, ["fetch", "origin", assertSafeRef(remoteBranch)], clonePath);
     log.info("Creating worktree slot for existing branch", {
       slotName,
       worktreePath,
@@ -420,11 +422,8 @@ class WorktreePoolImpl {
     });
 
     // Create worktree on base branch, then checkout the remote branch
-    this.gitExec(
-      `git worktree add ${worktreePath} -b ${base} origin/${repo.default_branch}`,
-      clonePath,
-    );
-    this.gitExec(`git checkout -B ${remoteBranch} origin/${remoteBranch}`, worktreePath);
+    this.addWorktree(clonePath, worktreePath, base, repo);
+    this.gitExec(["checkout", "-B", remoteBranch, `origin/${remoteBranch}`], worktreePath);
 
     return { slotName, slotIndex, worktreePath, repoId: repo.id };
   }
@@ -441,19 +440,16 @@ class WorktreePoolImpl {
     // Fetch the remote branch and default branch (serialized per-repo)
     await this.fetchUnderLock(
       repo.id,
-      `git fetch origin ${remoteBranch} ${repo.default_branch}`,
+      ["fetch", "origin", assertSafeRef(remoteBranch), defaultBranch(repo)],
       clonePath,
     );
 
     if (!existsSync(worktreePath)) {
       log.info("Worktree dir missing, recreating for existing branch", { slot: slot.slotName });
-      this.gitExec("git worktree prune", clonePath);
+      this.gitExec(["worktree", "prune"], clonePath);
       mkdirSync(path.dirname(worktreePath), { recursive: true });
-      this.gitExec(
-        `git worktree add ${worktreePath} -b ${base} origin/${repo.default_branch}`,
-        clonePath,
-      );
-      this.gitExec(`git checkout -B ${remoteBranch} origin/${remoteBranch}`, worktreePath);
+      this.addWorktree(clonePath, worktreePath, base, repo);
+      this.gitExec(["checkout", "-B", remoteBranch, `origin/${remoteBranch}`], worktreePath);
       return;
     }
 
@@ -462,24 +458,24 @@ class WorktreePoolImpl {
       branch: remoteBranch,
     });
 
-    this.gitExec("git reset --hard HEAD", worktreePath);
+    this.gitExec(["reset", "--hard", "HEAD"], worktreePath);
 
     // Ensure base branch exists and is up to date
-    this.gitExec(`git checkout -B ${base} origin/${repo.default_branch}`, worktreePath);
+    this.gitExec(["checkout", "-B", base, `origin/${defaultBranch(repo)}`], worktreePath);
 
     if (repo.clean_mode === "full") {
-      this.gitExec("git clean -fdx", worktreePath);
+      this.gitExec(["clean", "-fdx"], worktreePath);
     } else {
-      this.gitExec("git clean -fd", worktreePath);
+      this.gitExec(["clean", "-fd"], worktreePath);
     }
 
     // Check out the existing remote branch
     try {
-      this.gitExec(`git branch -D ${remoteBranch}`, worktreePath);
+      this.gitExec(["branch", "-D", assertSafeRef(remoteBranch)], worktreePath);
     } catch {
       /* branch may not exist locally */
     }
-    this.gitExec(`git checkout -b ${remoteBranch} origin/${remoteBranch}`, worktreePath);
+    this.gitExec(["checkout", "-b", remoteBranch, `origin/${remoteBranch}`], worktreePath);
   }
 
   private async resetWorktree(
@@ -492,43 +488,40 @@ class WorktreePoolImpl {
     const base = baseBranchName(slot.slotName);
 
     // Fetch latest default branch (serialized per-repo)
-    await this.fetchUnderLock(repo.id, `git fetch origin ${repo.default_branch}`, clonePath);
+    await this.fetchUnderLock(repo.id, ["fetch", "origin", defaultBranch(repo)], clonePath);
 
     if (!existsSync(worktreePath)) {
       log.info("Worktree dir missing, recreating", { slot: slot.slotName });
-      this.gitExec("git worktree prune", clonePath);
+      this.gitExec(["worktree", "prune"], clonePath);
       mkdirSync(path.dirname(worktreePath), { recursive: true });
-      this.gitExec(
-        `git worktree add ${worktreePath} -b ${base} origin/${repo.default_branch}`,
-        clonePath,
-      );
-      this.gitExec(`git checkout -b ${branch}`, worktreePath);
+      this.addWorktree(clonePath, worktreePath, base, repo);
+      this.gitExec(["checkout", "-b", assertSafeRef(branch)], worktreePath);
       return;
     }
 
     log.info("Resetting worktree slot", { slot: slot.slotName, branch });
 
     // Reset first to clear modified tracked files (e.g. package-lock.json from npm install)
-    this.gitExec("git reset --hard HEAD", worktreePath);
+    this.gitExec(["reset", "--hard", "HEAD"], worktreePath);
 
     // Ensure base branch exists and is up to date with latest main
-    this.gitExec(`git checkout -B ${base} origin/${repo.default_branch}`, worktreePath);
+    this.gitExec(["checkout", "-B", base, `origin/${defaultBranch(repo)}`], worktreePath);
 
     // Clean working tree
     if (repo.clean_mode === "full") {
-      this.gitExec("git clean -fdx", worktreePath);
+      this.gitExec(["clean", "-fdx"], worktreePath);
     } else {
-      this.gitExec("git clean -fd", worktreePath);
+      this.gitExec(["clean", "-fd"], worktreePath);
     }
 
     // Delete old local branch if it exists, then create fresh feature branch
     try {
-      this.gitExec(`git branch -D ${branch}`, worktreePath);
+      this.gitExec(["branch", "-D", assertSafeRef(branch)], worktreePath);
     } catch {
       /* branch may not exist */
     }
 
-    this.gitExec(`git checkout -b ${branch}`, worktreePath);
+    this.gitExec(["checkout", "-b", assertSafeRef(branch)], worktreePath);
   }
 
   /**
@@ -547,23 +540,23 @@ class WorktreePoolImpl {
     const base = baseBranchName(slot.slotName);
 
     // Fetch latest default branch (serialized per-repo)
-    await this.fetchUnderLock(repo.id, `git fetch origin ${repo.default_branch}`, clonePath);
+    await this.fetchUnderLock(repo.id, ["fetch", "origin", defaultBranch(repo)], clonePath);
 
     // Clean working tree
-    this.gitExec("git reset --hard HEAD", worktreePath);
+    this.gitExec(["reset", "--hard", "HEAD"], worktreePath);
     if (repo.clean_mode === "full") {
-      this.gitExec("git clean -fdx", worktreePath);
+      this.gitExec(["clean", "-fdx"], worktreePath);
     } else {
-      this.gitExec("git clean -fd", worktreePath);
+      this.gitExec(["clean", "-fd"], worktreePath);
     }
 
     // Checkout base branch (create if needed), reset to latest main
-    this.gitExec(`git checkout -B ${base} origin/${repo.default_branch}`, worktreePath);
+    this.gitExec(["checkout", "-B", base, `origin/${defaultBranch(repo)}`], worktreePath);
 
     // Delete the feature branch so it can be checked out from the main repo
     if (featureBranch) {
       try {
-        this.gitExec(`git branch -D ${featureBranch}`, worktreePath);
+        this.gitExec(["branch", "-D", assertSafeRef(featureBranch)], worktreePath);
       } catch {
         /* branch may not exist locally */
       }
@@ -576,14 +569,30 @@ class WorktreePoolImpl {
     });
   }
 
-  private gitExec(cmd: string, cwd: string): string {
-    log.info("exec", { cmd, cwd });
-    return execSync(cmd, { cwd, encoding: "utf-8", timeout: 120_000 }).trim();
+  private gitExec(args: string[], cwd: string): string {
+    return git(args, { cwd, timeoutMs: 120_000 });
+  }
+
+  /**
+   * Add a worktree at `worktreePath` on base branch `base`, reset to the latest
+   * default branch. `-B` (not `-b`) so a base branch left behind by an earlier
+   * slot is reused instead of failing every later recreation.
+   */
+  private addWorktree(
+    clonePath: string,
+    worktreePath: string,
+    base: string,
+    repo: RepoEntry,
+  ): void {
+    this.gitExec(
+      ["worktree", "add", "-B", base, worktreePath, `origin/${defaultBranch(repo)}`],
+      clonePath,
+    );
   }
 
   /** Run a git fetch command while holding the per-repo lock. */
-  private async fetchUnderLock(repoId: string, cmd: string, cwd: string): Promise<string> {
-    return withRepoLock(repoId, () => this.gitExec(cmd, cwd));
+  private async fetchUnderLock(repoId: string, args: string[], cwd: string): Promise<string> {
+    return withRepoLock(repoId, () => this.gitExec(args, cwd));
   }
 }
 
