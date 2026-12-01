@@ -373,7 +373,7 @@ export function KBList() {
               style={css.input}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Design Docs, Steve Lore, Slack History"
+              placeholder="e.g. Design Docs, Runbooks, Slack History"
             />
           </div>
           <div style={css.field}>
