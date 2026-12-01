@@ -85,23 +85,42 @@ export interface GithubQueryExecution {
   reply_unknown_type?: string;
 }
 
-/** Run a shell command and return stdout. */
+/**
+ * Run a command and return stdout. Disabled unless SOS_ENABLE_SHELL_ACTIONS=true;
+ * owner-only. Give either `argv` (preferred) or `command`.
+ */
 export interface ShellExecution {
   type: "shell";
-  command: string;
+  /**
+   * Program and arguments, run without a shell. `argv[0]` must be a literal;
+   * each later element is rendered as a template into exactly one argument.
+   * Put `--` before user-supplied values if the program parses options.
+   */
+  argv?: string[];
+  /**
+   * Run with `sh -c`. Must not contain `{{…}}`: read tool arguments from
+   * `$SOS_ARG_<NAME>` env vars (plus `$SOS_USER_ID`, `$SOS_OWNER_ID`).
+   */
+  command?: string;
+  /** Server env var names to pass through (besides PATH/HOME/LANG/LC_ALL/TMPDIR). */
+  env?: string[];
   timeout_seconds?: number;
   reply_template?: string;
   reply_empty?: string;
   reply_error?: string;
 }
 
-/** HTTP request to an external URL. */
+/** HTTP request to an external URL. Owner-only. */
 export interface WebhookExecution {
   type: "webhook";
   url: string;
   method?: string;
   headers?: Record<string, string>;
   body?: unknown;
+  /** Server env var names usable as `{{env.NAME}}` in url/headers/body. */
+  env?: string[];
+  /** Request timeout (default 30). */
+  timeout_seconds?: number;
   reply_success?: string;
   reply_error?: string;
 }
