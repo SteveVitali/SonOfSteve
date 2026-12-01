@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -13,7 +14,8 @@ import { withRepoLock } from "./repoLock.js";
 import type { RepoEntry } from "./repoRegistry.js";
 import { assertSafeRef, git } from "./safeExec.js";
 
-const LOCKFILE_NAME = ".sos-lock";
+/** Lockfiles used to live inside the worktree, where `git clean` deleted them and `git add -A` could commit them. */
+const LEGACY_LOCKFILE_NAME = ".sos-lock";
 
 interface LockInfo {
   pid: number;
@@ -34,8 +36,16 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+/**
+ * A slot's lockfile sits next to its worktree directory (".../worktrees/<slot>.lock"),
+ * outside the checkout, so git never sees, cleans or commits it.
+ */
+function lockPathFor(worktreePath: string): string {
+  return `${worktreePath}.lock`;
+}
+
 function readLockfile(worktreePath: string): LockInfo | null {
-  const lockPath = path.join(worktreePath, LOCKFILE_NAME);
+  const lockPath = lockPathFor(worktreePath);
   if (!existsSync(lockPath)) return null;
   try {
     return JSON.parse(readFileSync(lockPath, "utf-8")) as LockInfo;
@@ -44,19 +54,68 @@ function readLockfile(worktreePath: string): LockInfo | null {
   }
 }
 
-function writeLockfile(worktreePath: string, taskId: string): void {
-  const lockPath = path.join(worktreePath, LOCKFILE_NAME);
-  const info: LockInfo = { pid: process.pid, taskId, acquiredAt: new Date().toISOString() };
-  writeFileSync(lockPath, JSON.stringify(info), "utf-8");
+function removeLockfile(worktreePath: string): void {
+  for (const p of [lockPathFor(worktreePath), path.join(worktreePath, LEGACY_LOCKFILE_NAME)]) {
+    try {
+      unlinkSync(p);
+    } catch {
+      /* may not exist */
+    }
+  }
 }
 
-function removeLockfile(worktreePath: string): void {
-  const lockPath = path.join(worktreePath, LOCKFILE_NAME);
-  try {
-    unlinkSync(lockPath);
-  } catch {
-    /* may not exist */
+/**
+ * Atomically claim a slot across processes: create the lockfile with O_EXCL
+ * ("wx") *before* touching the worktree. A lock left by a dead process is
+ * broken by renaming it aside (atomic), re-checked, and the claim retried
+ * once. Returns false if a live process (or another claim) holds it.
+ */
+export function tryClaimSlotLock(worktreePath: string, taskId: string): boolean {
+  const lockPath = lockPathFor(worktreePath);
+  mkdirSync(path.dirname(lockPath), { recursive: true });
+  const info: LockInfo = { pid: process.pid, taskId, acquiredAt: new Date().toISOString() };
+  const create = (): boolean => {
+    try {
+      writeFileSync(lockPath, JSON.stringify(info), { encoding: "utf-8", flag: "wx" });
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw err;
+    }
+  };
+  if (create()) return true;
+
+  const holder = readLockfile(worktreePath);
+  if (holder && isProcessAlive(holder.pid) && holder.pid !== process.pid) return false;
+  if (holder && holder.pid === process.pid) {
+    // Our own process holds it (e.g. another loop in this worker): not free.
+    return false;
   }
+
+  // Stale (dead process or unreadable): move it aside atomically. If a racing
+  // process already replaced it with a live lock, put that one back and back off.
+  const tombstone = `${lockPath}.stale-${process.pid}-${Date.now()}`;
+  try {
+    renameSync(lockPath, tombstone);
+  } catch {
+    return false; // someone else broke or re-took it first
+  }
+  try {
+    const moved = JSON.parse(readFileSync(tombstone, "utf-8")) as LockInfo;
+    if (isProcessAlive(moved.pid) && moved.pid !== holder?.pid) {
+      renameSync(tombstone, lockPath);
+      return false;
+    }
+  } catch {
+    /* unreadable: treat as stale */
+  }
+  try {
+    unlinkSync(tombstone);
+  } catch {
+    /* ignore */
+  }
+  log.warn("Broke stale worktree slot lock", { lockPath, stalePid: holder?.pid });
+  return create();
 }
 
 const log = createLogger("worker:worktreePool");
@@ -119,11 +178,10 @@ class WorktreePoolImpl {
     // Reconcile in-memory state with on-disk lockfiles (handles restarts / multi-process)
     this.reconcileLocks(states);
 
-    // 1) Find a free existing slot
+    // 1) Find a free existing slot (claimed on disk first, so two worker
+    //    processes can never reset the same worktree at once)
     for (const state of states) {
-      if (!state.inUse) {
-        state.inUse = true;
-        state.taskId = taskId;
+      if (!state.inUse && this.claim(state, taskId)) {
         log.info("Acquired existing worktree slot", {
           slot: state.slot.slotName,
           taskId,
@@ -131,24 +189,28 @@ class WorktreePoolImpl {
         try {
           await this.resetWorktree(state.slot, repo, clonePath, branch);
         } catch (err) {
-          // Roll back in-memory reservation so the slot isn't permanently leaked
-          state.inUse = false;
-          state.taskId = undefined;
+          // Roll back the reservation so the slot isn't permanently leaked
+          this.unclaim(state);
           throw err;
         }
         state.repo = repo;
         state.clonePath = clonePath;
         state.currentBranch = branch;
-        writeLockfile(state.slot.worktreePath, taskId);
         return state.slot;
       }
     }
 
     // 2) All occupied — can we create a new one?
-    if (states.length < repo.max_worktrees) {
-      const slotIndex = states.length + 1;
-      const slot = this.createSlot(repo, clonePath, slotIndex, branch);
-      writeLockfile(slot.worktreePath, taskId);
+    const newSlot = this.claimNewSlot(repo, states, taskId);
+    if (newSlot === "existing") return this.acquire(repo, clonePath, taskId, branch);
+    if (newSlot) {
+      let slot: WorktreeSlot;
+      try {
+        slot = this.createSlot(repo, clonePath, newSlot.index, branch);
+      } catch (err) {
+        removeLockfile(newSlot.worktreePath);
+        throw err;
+      }
       const state: SlotState = {
         slot,
         inUse: true,
@@ -190,11 +252,9 @@ class WorktreePoolImpl {
     const states = this.getOrCreateStates(repo, clonePath);
     this.reconcileLocks(states);
 
-    // Find a free slot
+    // Find a free slot (claimed on disk first)
     for (const state of states) {
-      if (!state.inUse) {
-        state.inUse = true;
-        state.taskId = taskId;
+      if (!state.inUse && this.claim(state, taskId)) {
         log.info("Acquired existing worktree slot for existing branch", {
           slot: state.slot.slotName,
           taskId,
@@ -203,24 +263,30 @@ class WorktreePoolImpl {
         try {
           await this.resetWorktreeToRemoteBranch(state.slot, repo, clonePath, remoteBranch);
         } catch (err) {
-          // Roll back in-memory reservation so the slot isn't permanently leaked
-          state.inUse = false;
-          state.taskId = undefined;
+          // Roll back the reservation so the slot isn't permanently leaked
+          this.unclaim(state);
           throw err;
         }
         state.repo = repo;
         state.clonePath = clonePath;
         state.currentBranch = remoteBranch;
-        writeLockfile(state.slot.worktreePath, taskId);
         return state.slot;
       }
     }
 
     // Create new slot if room
-    if (states.length < repo.max_worktrees) {
-      const slotIndex = states.length + 1;
-      const slot = await this.createSlotForExistingBranch(repo, clonePath, slotIndex, remoteBranch);
-      writeLockfile(slot.worktreePath, taskId);
+    const newSlot = this.claimNewSlot(repo, states, taskId);
+    if (newSlot === "existing") {
+      return this.acquireExistingBranch(repo, clonePath, taskId, remoteBranch);
+    }
+    if (newSlot) {
+      let slot: WorktreeSlot;
+      try {
+        slot = await this.createSlotForExistingBranch(repo, clonePath, newSlot.index, remoteBranch);
+      } catch (err) {
+        removeLockfile(newSlot.worktreePath);
+        throw err;
+      }
       const state: SlotState = {
         slot,
         inUse: true,
@@ -292,6 +358,52 @@ class WorktreePoolImpl {
 
   // --- Internal ---
 
+  /** Reserve a known slot in memory and on disk. False if another process has it. */
+  private claim(state: SlotState, taskId: string): boolean {
+    if (!tryClaimSlotLock(state.slot.worktreePath, taskId)) {
+      const holder = readLockfile(state.slot.worktreePath);
+      state.inUse = true; // held elsewhere; reconcileLocks frees it when that process dies
+      state.taskId = holder?.taskId;
+      return false;
+    }
+    state.inUse = true;
+    state.taskId = taskId;
+    return true;
+  }
+
+  private unclaim(state: SlotState): void {
+    removeLockfile(state.slot.worktreePath);
+    state.inUse = false;
+    state.taskId = undefined;
+  }
+
+  /**
+   * Claim the lock for the lowest unused slot index below max_worktrees.
+   * Returns "existing" if another process created that slot's directory in the
+   * meantime (it's then registered, and the caller retries as a reuse).
+   */
+  private claimNewSlot(
+    repo: RepoEntry,
+    states: SlotState[],
+    taskId: string,
+  ): { index: number; worktreePath: string } | "existing" | null {
+    const known = new Set(states.map((s) => s.slot.slotIndex));
+    for (let index = 1; index <= repo.max_worktrees; index++) {
+      if (known.has(index)) continue;
+      const slotName = `${repo.id}-n-${index}`;
+      const worktreePath = path.join(this.workspaceRoot, "worktrees", slotName);
+      if (existsSync(worktreePath)) {
+        states.push({
+          slot: { slotName, slotIndex: index, worktreePath, repoId: repo.id },
+          inUse: false,
+        });
+        return "existing";
+      }
+      if (tryClaimSlotLock(worktreePath, taskId)) return { index, worktreePath };
+    }
+    return null;
+  }
+
   /**
    * Reconcile in-memory slot states with on-disk lockfiles.
    * Handles cases where another process holds a slot (lockfile exists, PID alive)
@@ -299,6 +411,13 @@ class WorktreePoolImpl {
    */
   private reconcileLocks(states: SlotState[]): void {
     for (const state of states) {
+      // Legacy in-worktree lockfile: never authoritative now; remove it so it
+      // can't end up committed.
+      try {
+        unlinkSync(path.join(state.slot.worktreePath, LEGACY_LOCKFILE_NAME));
+      } catch {
+        /* usually absent */
+      }
       const lock = readLockfile(state.slot.worktreePath);
       if (lock) {
         if (lock.pid === process.pid) {
@@ -344,7 +463,9 @@ class WorktreePoolImpl {
     const worktreeDir = path.join(this.workspaceRoot, "worktrees");
     if (existsSync(worktreeDir)) {
       const prefix = `${repo.id}-n-`;
-      const entries = readdirSync(worktreeDir).filter((e) => e.startsWith(prefix));
+      const entries = readdirSync(worktreeDir).filter(
+        (e) => e.startsWith(prefix) && /^\d+$/.test(e.slice(prefix.length)),
+      );
       entries.sort(); // ensure deterministic order
       for (const entry of entries) {
         const idxStr = entry.slice(prefix.length);

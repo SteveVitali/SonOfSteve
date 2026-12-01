@@ -108,7 +108,6 @@ async function callRerankerLLM(
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-      temperature: 0.0,
       max_tokens: 512,
       response_format: { type: "json_object" },
     }),
