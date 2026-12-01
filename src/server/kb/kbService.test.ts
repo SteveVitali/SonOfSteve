@@ -105,7 +105,7 @@ function makeSearchResult(overrides: Partial<VectorSearchResult> = {}): VectorSe
     created_at: new Date().toISOString(),
     level: 0,
     children_ids: "[]",
-    _distance: 0.5,
+    _distance: 0.3333,
     ...overrides,
   };
 }
@@ -121,18 +121,18 @@ afterEach(() => {
 });
 
 describe("distanceToSimilarity", () => {
-  it("returns 1 for distance 0", () => {
+  it("returns 1 for distance 0 (identical direction)", () => {
     expect(distanceToSimilarity(0)).toBe(1);
   });
 
-  it("returns 0.5 for distance 1", () => {
-    expect(distanceToSimilarity(1)).toBe(0.5);
+  it("is the cosine similarity for a cosine distance", () => {
+    expect(distanceToSimilarity(0.25)).toBeCloseTo(0.75, 5);
+    expect(distanceToSimilarity(1)).toBe(0); // orthogonal
   });
 
-  it("returns values between 0 and 1 for positive distances", () => {
-    expect(distanceToSimilarity(0.1)).toBeCloseTo(0.909, 2);
-    expect(distanceToSimilarity(5)).toBeCloseTo(0.167, 2);
-    expect(distanceToSimilarity(100)).toBeCloseTo(0.0099, 3);
+  it("clamps to [0, 1]", () => {
+    expect(distanceToSimilarity(1.6)).toBe(0); // opposite-ish
+    expect(distanceToSimilarity(-0.0001)).toBe(1);
   });
 });
 
@@ -175,12 +175,12 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
     // kb-2 probe: distance 10 → similarity ~0.091 (below 0.3)
     // Stage 2 hybrid search calls searchKBTable again for kb-1 (perIndexLimit=25)
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.5 })]) // kb-1 probe
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 10 })]) // kb-2 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.3333 })]) // kb-1 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.9091 })]) // kb-2 probe
       .mockResolvedValueOnce([
         // kb-1 hybrid vector leg (perIndexLimit=25)
-        makeSearchResult({ kb_id: "kb-1", _distance: 0.5, content: "result 1", id: "c1" }),
-        makeSearchResult({ kb_id: "kb-1", _distance: 0.8, content: "result 2", id: "c2" }),
+        makeSearchResult({ kb_id: "kb-1", _distance: 0.3333, content: "result 1", id: "c1" }),
+        makeSearchResult({ kb_id: "kb-1", _distance: 0.4444, content: "result 2", id: "c2" }),
       ]);
 
     const results = await searchKnowledgeBases({
@@ -212,15 +212,15 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
 
     // Both probes pass
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.3 })]) // kb-1 probe
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.4 })]) // kb-2 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.2308 })]) // kb-1 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.2857 })]) // kb-2 probe
       .mockResolvedValueOnce([
         // kb-1 full
-        makeSearchResult({ kb_id: "kb-1", _distance: 0.3, content: "kb1 result" }),
+        makeSearchResult({ kb_id: "kb-1", _distance: 0.2308, content: "kb1 result" }),
       ])
       .mockResolvedValueOnce([
         // kb-2 full
-        makeSearchResult({ kb_id: "kb-2", _distance: 0.4, content: "kb2 result" }),
+        makeSearchResult({ kb_id: "kb-2", _distance: 0.2857, content: "kb2 result" }),
       ]);
 
     const results = await searchKnowledgeBases({
@@ -241,7 +241,7 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
 
     // Probe returns high distance → low similarity below 0.5
     mockSearchKBTable.mockResolvedValueOnce([
-      makeSearchResult({ _distance: 5 }), // similarity ~0.167
+      makeSearchResult({ _distance: 0.8333 }), // similarity ~0.167
     ]);
 
     const results = await searchKnowledgeBases({
@@ -280,10 +280,10 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
 
     mockSearchKBTable
       .mockRejectedValueOnce(new Error("LanceDB table corrupted")) // kb-1 probe fails
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.3 })]) // kb-2 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.2308 })]) // kb-2 probe
       .mockResolvedValueOnce([
         // kb-2 full
-        makeSearchResult({ kb_id: "kb-2", _distance: 0.3, content: "good result" }),
+        makeSearchResult({ kb_id: "kb-2", _distance: 0.2308, content: "good result" }),
       ]);
 
     const results = await searchKnowledgeBases({
@@ -304,7 +304,7 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
 
     // Probe: distance 1 → similarity 0.5
-    mockSearchKBTable.mockResolvedValueOnce([makeSearchResult({ _distance: 1 })]);
+    mockSearchKBTable.mockResolvedValueOnce([makeSearchResult({ _distance: 0.5 })]);
 
     // Request min_score=0.8 → probe result 0.5 doesn't pass
     const results = await searchKnowledgeBases({
@@ -324,12 +324,12 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
 
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ _distance: 0.2 })]) // probe
+      .mockResolvedValueOnce([makeSearchResult({ _distance: 0.1667 })]) // probe
       .mockResolvedValueOnce([
         // hybrid vector leg (perIndexLimit=25)
-        makeSearchResult({ _distance: 0.2, content: "r1", id: "c1" }),
-        makeSearchResult({ _distance: 0.3, content: "r2", id: "c2" }),
-        makeSearchResult({ _distance: 0.4, content: "r3", id: "c3" }),
+        makeSearchResult({ _distance: 0.1667, content: "r1", id: "c1" }),
+        makeSearchResult({ _distance: 0.2308, content: "r2", id: "c2" }),
+        makeSearchResult({ _distance: 0.2857, content: "r3", id: "c3" }),
       ]);
 
     const results = await searchKnowledgeBases({
@@ -352,16 +352,16 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
 
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.3 })]) // kb-1 probe
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.1 })]) // kb-2 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.2308 })]) // kb-1 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.0909 })]) // kb-2 probe
       .mockResolvedValueOnce([
         // kb-1 hybrid vector leg
-        makeSearchResult({ kb_id: "kb-1", _distance: 0.3, content: "kb1 mid", id: "c1" }),
-        makeSearchResult({ kb_id: "kb-1", _distance: 0.8, content: "kb1 low", id: "c2" }),
+        makeSearchResult({ kb_id: "kb-1", _distance: 0.2308, content: "kb1 mid", id: "c1" }),
+        makeSearchResult({ kb_id: "kb-1", _distance: 0.4444, content: "kb1 low", id: "c2" }),
       ])
       .mockResolvedValueOnce([
         // kb-2 hybrid vector leg
-        makeSearchResult({ kb_id: "kb-2", _distance: 0.1, content: "kb2 high", id: "c3" }),
+        makeSearchResult({ kb_id: "kb-2", _distance: 0.0909, content: "kb2 high", id: "c3" }),
       ]);
 
     const results = await searchKnowledgeBases({
@@ -390,15 +390,15 @@ describe("searchKnowledgeBases — ranks hybrid results by RRF fusion score", ()
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
 
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 1.0 })]) // kb-1 probe
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.1 })]) // kb-2 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.5 })]) // kb-1 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.0909 })]) // kb-2 probe
       // kb-1: "b" is a weak vector match (similarity 0.5) but also a keyword match
       .mockResolvedValueOnce([
-        makeSearchResult({ kb_id: "kb-1", id: "b", content: "b", _distance: 1.0 }),
+        makeSearchResult({ kb_id: "kb-1", id: "b", content: "b", _distance: 0.5 }),
       ])
       // kb-2: "a" is a strong vector match (similarity 0.909) and nothing else
       .mockResolvedValueOnce([
-        makeSearchResult({ kb_id: "kb-2", id: "a", content: "a", _distance: 0.1 }),
+        makeSearchResult({ kb_id: "kb-2", id: "a", content: "a", _distance: 0.0909 }),
       ]);
     mockSearchFTS.mockImplementation((kbId: string) =>
       kbId === "kb-1" ? [makeFTSHit("kb-1", "b", "b", 3.0)] : [],
@@ -417,10 +417,10 @@ describe("searchKnowledgeBases — ranks hybrid results by RRF fusion score", ()
     mockListEnabledKBsByScope.mockResolvedValue([kb]);
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ _distance: 0.1 })])
+      .mockResolvedValueOnce([makeSearchResult({ _distance: 0.0909 })])
       .mockResolvedValueOnce([
-        makeSearchResult({ id: "a", content: "a", _distance: 0.1 }),
-        makeSearchResult({ id: "b", content: "b", _distance: 1.0 }),
+        makeSearchResult({ id: "a", content: "a", _distance: 0.0909 }),
+        makeSearchResult({ id: "b", content: "b", _distance: 0.5 }),
       ]);
     mockSearchFTS.mockReturnValue([makeFTSHit("kb-1", "b", "b", 3.0)]);
 
@@ -439,13 +439,13 @@ describe("searchKnowledgeBases — ranks hybrid results by RRF fusion score", ()
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
 
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.25 })]) // kb-1 probe
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 1.0 })]) // kb-2 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.2 })]) // kb-1 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.5 })]) // kb-2 probe
       .mockResolvedValueOnce([
-        makeSearchResult({ kb_id: "kb-1", id: "c1", content: "kb1 both", _distance: 0.25 }),
+        makeSearchResult({ kb_id: "kb-1", id: "c1", content: "kb1 both", _distance: 0.2 }),
       ])
       .mockResolvedValueOnce([
-        makeSearchResult({ kb_id: "kb-2", id: "c2", content: "kb2 vector", _distance: 1.0 }),
+        makeSearchResult({ kb_id: "kb-2", id: "c2", content: "kb2 vector", _distance: 0.5 }),
       ]);
     mockSearchFTS.mockImplementation((kbId: string) =>
       kbId === "kb-1"
@@ -473,14 +473,14 @@ describe("searchKnowledgeBases — file_path metadata", () => {
     mockSearchKBTable
       .mockResolvedValueOnce([
         makeSearchResult({
-          _distance: 0.2,
+          _distance: 0.1667,
           file_path: "engineering/backend/auth.md",
           parent_dir: "engineering/backend",
         }),
       ]) // probe
       .mockResolvedValueOnce([
         makeSearchResult({
-          _distance: 0.2,
+          _distance: 0.1667,
           file_path: "engineering/backend/auth.md",
           parent_dir: "engineering/backend",
           section: "OAuth2",
@@ -505,8 +505,12 @@ describe("searchKnowledgeBases — file_path metadata", () => {
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
 
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ _distance: 0.2, file_path: "", parent_dir: "" })])
-      .mockResolvedValueOnce([makeSearchResult({ _distance: 0.2, file_path: "", parent_dir: "" })]);
+      .mockResolvedValueOnce([
+        makeSearchResult({ _distance: 0.1667, file_path: "", parent_dir: "" }),
+      ])
+      .mockResolvedValueOnce([
+        makeSearchResult({ _distance: 0.1667, file_path: "", parent_dir: "" }),
+      ]);
 
     const results = await searchKnowledgeBases({
       query: "test",
@@ -529,11 +533,11 @@ describe("searchKnowledgeBasesWithRouting", () => {
     mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
 
     mockSearchKBTable
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.5 })]) // kb-1 probe passes
-      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 10 })]) // kb-2 probe fails
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.3333 })]) // kb-1 probe passes
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.9091 })]) // kb-2 probe fails
       .mockResolvedValueOnce([
         // kb-1 full search
-        makeSearchResult({ kb_id: "kb-1", _distance: 0.5, content: "result" }),
+        makeSearchResult({ kb_id: "kb-1", _distance: 0.3333, content: "result" }),
       ]);
 
     const { results, routing } = await searchKnowledgeBasesWithRouting({

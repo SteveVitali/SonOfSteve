@@ -8,7 +8,7 @@ import { createLogger } from "../../../shared/logger.js";
 import type { RaptorConfig, RaptorStatus } from "../../../shared/researchTypes.js";
 import { getEmbeddingProvider } from "../embeddings.js";
 import { createResearchLLMClient } from "../research/llmClient.js";
-import { addToKBTable, searchKBTable, type VectorRecord } from "../vectorStore.js";
+import { addToKBTable, listKBRecordsAtLevel, type VectorRecord } from "../vectorStore.js";
 import { type ClusterInput, kMeansClusters } from "./clusterer.js";
 import { getRaptorStatus, saveRaptorStatus } from "./raptorRepo.js";
 import { summarizeCluster } from "./summarizer.js";
@@ -24,53 +24,18 @@ const DEFAULT_RAPTOR_CONFIG: RaptorConfig = {
 };
 
 /**
- * Load all records at a given level from a KB's vector store.
- * Uses a broad search to pull all records, then filters by level.
+ * Load all records at a given level from a KB's vector store, with the
+ * vectors already stored there (no re-embedding).
  */
 async function loadRecordsAtLevel(
   kbId: string,
   level: number,
   totalChunks: number,
 ): Promise<Array<{ id: string; content: string; vector: number[] }>> {
-  // We need to load embeddings for clustering. LanceDB doesn't support
-  // filtering without a vector query, so we use a zero-vector search
-  // with a large limit to pull all records, then filter by level.
-  // This is a workaround; for very large KBs, sampling may be needed.
-
-  const embeddingProvider = getEmbeddingProvider();
-  const dim = embeddingProvider.dimensions;
-
-  // Use a zero-vector to get all records (distance doesn't matter, we want all)
-  const zeroVector = new Array(dim).fill(0);
-  const limit = Math.min(totalChunks * 2, 10000); // safety cap
-
-  const results = await searchKBTable(kbId, zeroVector, limit);
-
-  // Filter by level
-  const filtered = results.filter((r) => (r.level ?? 0) === level);
-
-  log.info("Loaded records at level", {
-    kbId,
-    level,
-    total_scanned: results.length,
-    at_level: filtered.length,
-  });
-
-  // We need the vectors for clustering. Since LanceDB search returns results
-  // without vectors, we'll need to re-embed the content.
-  // This is an optimization opportunity — for now, re-embed.
-  const contents = filtered.map((r) => r.content);
-  let vectors: number[][] = [];
-
-  if (contents.length > 0) {
-    vectors = await embeddingProvider.embed(contents);
-  }
-
-  return filtered.map((r, i) => ({
-    id: r.id,
-    content: r.content,
-    vector: vectors[i] || [],
-  }));
+  const limit = Math.min(Math.max(totalChunks * 2, 1000), 10000); // safety cap
+  const records = await listKBRecordsAtLevel(kbId, level, limit);
+  log.info("Loaded records at level", { kbId, level, count: records.length });
+  return records;
 }
 
 /**

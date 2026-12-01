@@ -188,6 +188,9 @@ export async function searchKBTable(
   const table = await conn.openTable(name);
   const results = await table
     .vectorSearch(queryVector)
+    // Cosine distance (1 - cosine similarity). LanceDB's default is L2, which
+    // made every similarity threshold meaningless (see distanceToSimilarity).
+    .distanceType("cosine")
     .select([
       "id",
       "kb_id",
@@ -290,6 +293,36 @@ export interface ChunkRecord {
 /**
  * List chunks for a specific document with pagination.
  */
+/**
+ * All records at one tree level (0 = chunks, 1+ = RAPTOR summaries), with
+ * their stored vectors. A filtered scan, not a vector search: a zero query
+ * vector has no direction, so a cosine search for it returns nothing.
+ */
+export async function listKBRecordsAtLevel(
+  kbId: string,
+  level: number,
+  limit: number,
+): Promise<Array<{ id: string; content: string; vector: number[] }>> {
+  const conn = getDb();
+  const name = tableName(kbId);
+  const existing = await conn.tableNames();
+  if (!existing.includes(name)) return [];
+
+  const table = await conn.openTable(name);
+  const rows = await table
+    .query()
+    .where(`level = ${Math.trunc(level)}`)
+    .select(["id", "content", "vector"])
+    .limit(limit)
+    .toArray();
+  // biome-ignore lint/suspicious/noExplicitAny: LanceDB row type
+  return rows.map((r: any) => ({
+    id: r.id,
+    content: r.content,
+    vector: Array.from(r.vector as ArrayLike<number>),
+  }));
+}
+
 export async function listDocumentChunks(
   kbId: string,
   sourceFile: string,

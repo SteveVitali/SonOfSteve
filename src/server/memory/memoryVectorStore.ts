@@ -72,8 +72,10 @@ export async function addToMemoryTable(
   }
 
   const table = await conn.openTable(name);
-  await table.add(records);
-  log.info("Records added to memory table", { ownerId, records: records.length });
+  // Upsert on id: re-embedding an edited or evolved memory replaces its row
+  // instead of leaving a stale duplicate behind.
+  await table.mergeInsert("id").whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(records);
+  log.info("Records upserted into memory table", { ownerId, records: records.length });
 }
 
 /**
@@ -95,6 +97,7 @@ export async function searchMemoryTable(
   const table = await conn.openTable(name);
   const results = await table
     .vectorSearch(queryVector)
+    .distanceType("cosine")
     .select([
       "id",
       "owner",
