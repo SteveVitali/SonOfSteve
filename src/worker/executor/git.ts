@@ -1,21 +1,20 @@
-import { execFileSync, execSync } from "node:child_process";
 import { createLogger } from "../../shared/logger.js";
+import { assertSafeRef, git } from "./safeExec.js";
 
 const log = createLogger("worker:git");
 
-function exec(cmd: string, cwd: string): string {
-  log.info("exec", { cmd, cwd });
-  return execSync(cmd, { cwd, encoding: "utf-8", timeout: 60_000 }).trim();
-}
+/** Pathspec that stages everything except Son of Steve's own scratch directory. */
+const ADD_ALL = ["add", "-A", "--", ":!.sonofsteve"];
 
 export function hasChanges(worktreePath: string): boolean {
-  const status = exec("git status --porcelain", worktreePath);
+  const status = git(["status", "--porcelain"], { cwd: worktreePath });
   return status.length > 0;
 }
 
 export function hasNewCommits(worktreePath: string, baseBranch: string): boolean {
   try {
-    const commits = exec(`git log origin/${baseBranch}..HEAD --oneline`, worktreePath);
+    const range = `origin/${assertSafeRef(baseBranch, "base branch")}..HEAD`;
+    const commits = git(["log", range, "--oneline"], { cwd: worktreePath });
     return commits.length > 0;
   } catch {
     return false;
@@ -24,7 +23,8 @@ export function hasNewCommits(worktreePath: string, baseBranch: string): boolean
 
 export function hasUnpushedCommits(worktreePath: string, branch: string): boolean {
   try {
-    const commits = exec(`git log origin/${branch}..HEAD --oneline`, worktreePath);
+    const range = `origin/${assertSafeRef(branch)}..HEAD`;
+    const commits = git(["log", range, "--oneline"], { cwd: worktreePath });
     return commits.length > 0;
   } catch {
     // Remote branch may not exist yet — that means everything is unpushed
@@ -33,27 +33,21 @@ export function hasUnpushedCommits(worktreePath: string, branch: string): boolea
 }
 
 export function commitAll(worktreePath: string, message: string): string {
-  exec("git add -A -- ':!.sonofsteve'", worktreePath);
-  // Use execFileSync to avoid shell interpretation of backticks, $, etc.
-  log.info("exec", { cmd: "git commit -m <message>", cwd: worktreePath });
-  execFileSync("git", ["commit", "-m", message], {
-    cwd: worktreePath,
-    encoding: "utf-8",
-    timeout: 60_000,
-  });
-  const sha = exec("git rev-parse HEAD", worktreePath);
+  git(ADD_ALL, { cwd: worktreePath });
+  git(["commit", "-m", message], { cwd: worktreePath });
+  const sha = git(["rev-parse", "HEAD"], { cwd: worktreePath });
   log.info("Committed", { sha, message });
   return sha;
 }
 
 export function push(worktreePath: string, branch: string): void {
-  exec(`git push -u origin ${branch}`, worktreePath);
+  git(["push", "-u", "origin", assertSafeRef(branch)], { cwd: worktreePath });
   log.info("Pushed", { branch });
 }
 
 export function getCommitSummary(worktreePath: string): string {
   try {
-    return exec("git log --oneline -5", worktreePath);
+    return git(["log", "--oneline", "-5"], { cwd: worktreePath });
   } catch {
     return "";
   }
@@ -62,8 +56,8 @@ export function getCommitSummary(worktreePath: string): string {
 export function getDiff(worktreePath: string): string {
   try {
     // Stage everything first so we diff all changes (tracked + untracked)
-    exec("git add -A -- ':!.sonofsteve'", worktreePath);
-    return exec("git diff --cached", worktreePath);
+    git(ADD_ALL, { cwd: worktreePath });
+    return git(["diff", "--cached"], { cwd: worktreePath });
   } catch {
     return "";
   }
@@ -71,7 +65,8 @@ export function getDiff(worktreePath: string): string {
 
 export function getDiffVsBase(worktreePath: string, baseBranch: string): string {
   try {
-    return exec(`git diff origin/${baseBranch}...HEAD`, worktreePath);
+    const range = `origin/${assertSafeRef(baseBranch, "base branch")}...HEAD`;
+    return git(["diff", range], { cwd: worktreePath });
   } catch {
     return "";
   }
@@ -79,7 +74,7 @@ export function getDiffVsBase(worktreePath: string, baseBranch: string): string 
 
 export function getDiffStats(worktreePath: string): string {
   try {
-    return exec("git diff --stat HEAD~1 HEAD", worktreePath);
+    return git(["diff", "--stat", "HEAD~1", "HEAD"], { cwd: worktreePath });
   } catch {
     return "";
   }
