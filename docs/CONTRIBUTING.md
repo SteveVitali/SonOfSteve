@@ -171,7 +171,7 @@ When adding tests:
 Follow the pattern: `sos: <short description> (<scope>)`
 
 Examples:
-- `sos: add Jenkins CI provider (worker)`
+- `sos: add CircleCI provider (worker)`
 - `sos: fix lease expiry filter off-by-one (server)`
 - `sos: add dark mode toggle (ui)`
 
@@ -183,7 +183,7 @@ See [docs/ARCHITECTURE.md](./ARCHITECTURE.md) for detailed design rationale.
 
 Tracked priorities for contributors (see also the [Roadmap](../README.md#roadmap)):
 
-1. **Jenkins CI provider** — complete the existing stub in `src/worker/executor/ci/jenkins.ts`
+1. **More CI providers** (Jenkins, CircleCI, …) — implement `CIProvider` in `src/worker/executor/ci/` (only GitHub Actions exists today)
 2. **Worker cancellation checks** — check job status before expensive steps (push, PR creation) to honor mid-flight cancellations
 3. **Integration tests for claim logic** — the atomic claim filter is the most critical correctness property; it deserves dedicated tests using `mongodb-memory-server`
 4. **Human-in-the-loop approval UI** — full flow for the existing `WAITING_FOR_APPROVAL` status (show diff, approve/reject buttons)
