@@ -68,6 +68,10 @@ The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activ
 | `SOS_EMBEDDING_BASE_URL` | No | Custom base URL for the embedding API (e.g., a LiteLLM proxy). Defaults to `https://api.openai.com/v1`. |
 | `SOS_EMBEDDING_DIMENSIONS` | No | Optional dimension override passed to the embedding API (for models that support configurable output dimensions). |
 | `SOS_KB_STORAGE_DIR` | No | Directory for LanceDB vector data and SQLite FTS5 keyword indexes. Defaults to `$SOS_WORKSPACE_ROOT/kb` or `.sos-kb` in the project root. Each KB gets a LanceDB table and a `fts_{kb_id}.sqlite` file in this directory. |
+| `SOS_KB_MAX_UPLOAD_MB` | No (default: `50`) | Maximum size of a single uploaded file. Uploads are streamed to a staging directory (`<os tmpdir>/sos-kb-uploads`) rather than held in memory; larger files are rejected with HTTP 413. |
+| `SOS_KB_MAX_FILES_PER_UPLOAD` | No (default: `50`) | Maximum number of files in one upload request; more are rejected with HTTP 400. Zip large folders or upload in batches. |
+| `SOS_KB_MAX_EXTRACTED_MB` | No (default: `500`) | Maximum total bytes extracted from a single `.zip`/`.tar`/`.tar.gz` archive. Checked before extraction (declared zip sizes, decompressed tar stream size) and again on what landed on disk. |
+| `SOS_KB_MAX_ARCHIVE_ENTRIES` | No (default: `5000`) | Maximum number of entries (files + directories) in a single archive. Archives containing absolute paths, `..` segments, symlinks/hard links or special files are rejected outright. |
 
 ## Research Pipeline (LLM)
 
