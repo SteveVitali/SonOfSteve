@@ -7,7 +7,9 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | Variable | Required | Description |
 |---|---|---|
 | `SOS_SERVER_PORT` | No (default: 3006) | HTTP port |
+| `SOS_SERVER_HOST` | No (default: `127.0.0.1`) | Interface to listen on. Loopback only by default; set `0.0.0.0` to accept connections from other machines (then also set a strong `SOS_WEB_TOKEN`, and preferably put it behind TLS) |
 | `SOS_INTERNAL_API_TOKEN` | **Yes** | Shared secret for worker ↔ server auth |
+| `SOS_WEB_TOKEN` | No (default: `SOS_INTERNAL_API_TOKEN`) | Token the web UI and `/api/web` use (sent as `X-SOS-Token`). Set it so browsers never hold the worker token |
 | `MONGO_URI` | No (default: `mongodb://localhost:27017`) | MongoDB connection string. The default matches `docker compose up -d`. For Atlas, use your `mongodb+srv://` string (legacy alternative: `MONGO_HOST` + `MONGO_USERNAME` + `MONGO_PASSWORD`). |
 | `MONGO_DB` | No (default: `son_of_steve`) | Database name |
 | `SLACK_APP_TOKEN` | No | Socket Mode app token (`xapp-...`). Slack is optional — leave blank to disable. |
@@ -37,8 +39,8 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SOS_MODEL_CONFIG` | No | Path to `model-config.yaml`. Auto-generated with defaults if missing. |
 | `SOS_WORKSPACE_ROOT` | No | Directory for clones/worktrees (also used by server for worktree status endpoint) |
 | `SOS_REPO_REGISTRY` | No | Path to `repo-registry.yaml` (also used by server for PR listing and registry editor) |
-| `WEB_BASIC_AUTH_USER` | No | Optional basic auth for web UI |
-| `WEB_BASIC_AUTH_PASS` | No | Optional basic auth for web UI |
+| `WEB_BASIC_AUTH_USER` | No | Optional HTTP Basic auth for the web UI, **in addition to** the web token. Set both or neither: a half-set pair stops the server at startup |
+| `WEB_BASIC_AUTH_PASS` | No | See `WEB_BASIC_AUTH_USER` |
 | `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
 | `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
 | `SOS_ALLOWED_USERS` | No | Comma-separated Slack/Discord user IDs trusted like the owner (see [Who can do what](#who-can-do-what-in-slack-and-discord)) |

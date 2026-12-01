@@ -788,13 +788,14 @@ export function createWebRoutes(config: ServerConfig): Router {
       const configPath = getModelConfigPath();
       const registry = getModelRegistry();
       const overrides = getModelConfigRaw();
-      const providerRaw = getProviderSettings();
+      const { api_key: storedKey, ...providerRaw } = getProviderSettings();
       const providerResolved = getResolvedProviderSettings();
       res.json({
         models: registry,
         overrides,
         path: configPath || "",
-        provider: providerRaw,
+        // The stored key is write-only: report whether it's set, never its value.
+        provider: { ...providerRaw, api_key_set: !!storedKey },
         providerResolved: {
           provider: providerResolved.provider,
           base_url: providerResolved.base_url,
@@ -821,7 +822,19 @@ export function createWebRoutes(config: ServerConfig): Router {
         res.status(400).json({ error: "Missing or invalid overrides object in body" });
         return;
       }
-      const providerSettings: ProviderSettings | undefined = req.body?.provider;
+      // `api_key` is write-only: omitted or "" keeps the stored key, null clears it.
+      const incoming = req.body?.provider as
+        | (Omit<ProviderSettings, "api_key"> & { api_key?: string | null })
+        | undefined;
+      let providerSettings: ProviderSettings | undefined;
+      if (incoming) {
+        const { api_key, ...rest } = incoming;
+        const stored = getProviderSettings().api_key;
+        providerSettings = {
+          ...rest,
+          ...(api_key === null ? {} : { api_key: api_key?.trim() || stored }),
+        };
+      }
       saveModelConfig(overrides, providerSettings);
       // Invalidate caches so next fetch uses new provider settings
       cachedModelList = null;

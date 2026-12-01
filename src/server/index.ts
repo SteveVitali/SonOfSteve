@@ -235,8 +235,8 @@ async function main() {
     });
   });
 
-  const httpServer = app.listen(config.port, () => {
-    log.info(`Server listening on port ${config.port}`);
+  const httpServer = app.listen(config.port, config.host, () => {
+    log.info(`Server listening on ${config.host}:${config.port}`);
   });
 
   // Attach WebSocket server for worker log streaming
