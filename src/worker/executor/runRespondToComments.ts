@@ -7,6 +7,7 @@ import { RequeueError } from "./errors.js";
 import { ExecutorContext } from "./executorContext.js";
 import {
   fetchUnresolvedThreads,
+  filterTrustedThreads,
   getPrBranch,
   parsePrUrl,
   type ReviewThread,
@@ -89,15 +90,22 @@ export async function runRespondToComments(
     // 3) Fetch unresolved review threads
     await ctx.checkCanceled();
     t0 = Date.now();
-    const threads = fetchUnresolvedThreads(prUrl);
+    const { threads, droppedComments } = filterTrustedThreads(fetchUnresolvedThreads(prUrl));
+    if (droppedComments > 0) {
+      log.info("Ignoring review comments from non-collaborators", { droppedComments });
+    }
     await ctx.events.emit("COMMENTS_FETCHED", {
       thread_count: threads.length,
       comment_count: threads.reduce((s, t) => s + t.comments.length, 0),
+      ignored_untrusted_comments: droppedComments,
     });
 
     if (threads.length === 0) {
       await api.complete(job.task_id, workerId, {
-        result_summary: "No unresolved review comments found.",
+        result_summary:
+          droppedComments > 0
+            ? `No unresolved review comments from repo collaborators (${droppedComments} from others ignored).`
+            : "No unresolved review comments found.",
         pr_urls: [prUrl],
         metrics: ctx.buildMetrics(),
       });
@@ -143,7 +151,10 @@ export async function runRespondToComments(
         commitCount++;
       }
 
-      const explanation = claudeResult.fullText.trim();
+      // Post only Claude's closing summary, never the transcript (redacted again in replyToThread).
+      const explanation =
+        claudeResult.resultText ||
+        (madeChanges ? "Addressed this comment." : "No code change needed for this comment.");
       results.push({
         thread,
         commitSha,

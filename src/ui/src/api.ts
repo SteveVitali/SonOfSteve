@@ -4,7 +4,7 @@ function getHeaders(): HeadersInit {
   const token = localStorage.getItem("sos_token") || "";
   return {
     "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(token ? { "X-SOS-Token": token } : {}),
   };
 }
 
@@ -713,7 +713,7 @@ export async function ingestKBFiles(
   const res = await fetch(`${BASE}/kb/${kbId}/ingest`, {
     method: "POST",
     headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? { "X-SOS-Token": token } : {}),
       Accept: "text/x-ndjson",
     },
     body: formData,
@@ -750,7 +750,7 @@ export async function ingestKBFilesAsync(kbId: string, files: File[]): Promise<{
   const res = await fetch(`${BASE}/kb/${kbId}/ingest`, {
     method: "POST",
     headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? { "X-SOS-Token": token } : {}),
     },
     body: formData,
   });
@@ -844,7 +844,7 @@ export async function rebuildFtsIndex(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? { "X-SOS-Token": token } : {}),
       Accept: "text/x-ndjson",
     },
   });
@@ -1045,7 +1045,7 @@ export async function runResearchStreaming(
     headers: {
       "Content-Type": "application/json",
       Accept: "text/x-ndjson",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? { "X-SOS-Token": token } : {}),
     },
     body: JSON.stringify({
       query: params.query,

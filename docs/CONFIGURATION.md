@@ -7,7 +7,9 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | Variable | Required | Description |
 |---|---|---|
 | `SOS_SERVER_PORT` | No (default: 3006) | HTTP port |
+| `SOS_SERVER_HOST` | No (default: `127.0.0.1`) | Interface to listen on. Loopback only by default; set `0.0.0.0` to accept connections from other machines (then also set a strong `SOS_WEB_TOKEN`, and preferably put it behind TLS) |
 | `SOS_INTERNAL_API_TOKEN` | **Yes** | Shared secret for worker ↔ server auth |
+| `SOS_WEB_TOKEN` | No (default: `SOS_INTERNAL_API_TOKEN`) | Token the web UI and `/api/web` use (sent as `X-SOS-Token`). Set it so browsers never hold the worker token |
 | `MONGO_URI` | No (default: `mongodb://localhost:27017`) | MongoDB connection string. The default matches `docker compose up -d`. For Atlas, use your `mongodb+srv://` string (legacy alternative: `MONGO_HOST` + `MONGO_USERNAME` + `MONGO_PASSWORD`). |
 | `MONGO_DB` | No (default: `son_of_steve`) | Database name |
 | `SLACK_APP_TOKEN` | No | Socket Mode app token (`xapp-...`). Slack is optional — leave blank to disable. |
@@ -37,8 +39,8 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SOS_MODEL_CONFIG` | No | Path to `model-config.yaml`. Auto-generated with defaults if missing. |
 | `SOS_WORKSPACE_ROOT` | No | Directory for clones/worktrees (also used by server for worktree status endpoint) |
 | `SOS_REPO_REGISTRY` | No | Path to `repo-registry.yaml` (also used by server for PR listing and registry editor) |
-| `WEB_BASIC_AUTH_USER` | No | Optional basic auth for web UI |
-| `WEB_BASIC_AUTH_PASS` | No | Optional basic auth for web UI |
+| `WEB_BASIC_AUTH_USER` | No | Optional HTTP Basic auth for the web UI, **in addition to** the web token. Set both or neither: a half-set pair stops the server at startup |
+| `WEB_BASIC_AUTH_PASS` | No | See `WEB_BASIC_AUTH_USER` |
 | `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
 | `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
 | `SOS_ALLOWED_USERS` | No | Comma-separated Slack/Discord user IDs trusted like the owner (see [Who can do what](#who-can-do-what-in-slack-and-discord)) |
@@ -223,6 +225,23 @@ The worker reads from the same `.env` file.
 | `SOS_MAX_RUNTIME_MINUTES` | No (60) | Max job runtime |
 | `SOS_REQUIRE_LOCAL_TESTS_BEFORE_PR` | No (false) | Require local tests pass before PR |
 | `SOS_TEST_LEVEL_DEFAULT` | No (`fast`) | Default test level: `fast`/`full`/`none` |
+| `SOS_PR_COMMENT_AUTHORS` | No (`collaborators`) | Whose PR review comments a respond-to-comments job acts on: `collaborators` (repo owner, org members, collaborators) or `all` |
+
+### Agent containment
+
+The worker runs Claude Code with least privilege, because its instructions come from chat messages, thread context and PR comments written by other people:
+
+- **Environment allowlist.** The `claude` process (and every command it runs) gets only `PATH`, `HOME`, locale/temp/proxy variables, and Claude Code's own auth/provider settings (`ANTHROPIC_*`, `CLAUDE_CODE_*`, Bedrock/Vertex credentials). Slack, Discord, MongoDB, OpenAI, GitHub and `SOS_*` secrets never reach it. Pushing and opening PRs happen in the worker, outside the agent.
+- **No `--dangerously-skip-permissions`.** Coding runs use `--permission-mode acceptEdits` with Claude Code's [Bash sandbox](https://code.claude.com/docs/en/sandboxing): commands write only inside the worktree (plus package-manager caches), reach only package registries and GitHub, and can't read `~/.ssh`, `~/.aws`, `~/.config/gh` and similar. Planning and review-comment runs are read-only (`--permission-mode dontAsk` with `Read`, `Grep`, `Glob`, `LS`). The sandbox needs macOS, Linux or WSL2; if it can't start, the run fails instead of running unsandboxed.
+- **No configuration from the checked-out branch.** Only your user settings load (`--setting-sources user`), and only the MCP servers from `repo-registry.yaml` (`--strict-mcp-config`). A PR branch can't add hooks, permissions or MCP servers.
+- **Nothing raw is posted.** PR comment replies use Claude's closing summary, not the transcript, and every PR body, review, reply and job summary is scrubbed of known token formats and the values of secret-looking environment variables.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SOS_AGENT_PERMISSIONS` | `sandbox` | `bypass` restores `--dangerously-skip-permissions`. Only for workers that run inside a disposable container or VM with nothing worth stealing |
+| `SOS_AGENT_ALLOWED_DOMAINS` | (registries + GitHub) | Extra comma-separated hosts sandboxed commands may reach (e.g. a private registry) |
+| `SOS_AGENT_ALLOW_WRITE` | (package caches) | Extra comma-separated paths sandboxed commands may write |
+| `SOS_AGENT_ENV_PASSTHROUGH` | (none) | Extra comma-separated env var names to pass to the agent (e.g. `NPM_TOKEN`). Server secrets are dropped even if listed |
 
 ## MCP Servers
 
@@ -298,4 +317,4 @@ In this example, `my-api` jobs get both `github-notifications` (global) and `sen
 
 ### Security note
 
-MCP tools run with the same permissions as the Claude CLI session (which uses `--dangerously-skip-permissions`). The `allowed_tools` whitelist is the primary guardrail for limiting what MCP tools can do.
+MCP servers are started by Claude Code itself, outside the Bash sandbox, so they run with the worker's user permissions. The `allowed_tools` whitelist is the primary guardrail for limiting what MCP tools can do. Their resolved config (including `${VAR}` secrets) is written with mode `0600` and is unreadable to the agent's tools.

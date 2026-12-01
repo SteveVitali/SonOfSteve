@@ -11,7 +11,8 @@ export function TokenSetup({ onSet }: TokenSetupProps) {
     <div style={css.tokenSetup}>
       <h2 style={{ marginBottom: 16 }}>Son of Steve</h2>
       <p style={{ color: "var(--fg2)", marginBottom: 16, fontSize: 14 }}>
-        Enter your API token (SOS_INTERNAL_API_TOKEN) to access the dashboard.
+        Enter your web token (SOS_WEB_TOKEN, or SOS_INTERNAL_API_TOKEN if that isn't set) to access
+        the dashboard.
       </p>
       <div style={css.field}>
         <input

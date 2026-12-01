@@ -1,18 +1,7 @@
-const REDACT_PATTERNS = [
-  /xoxb-[a-zA-Z0-9-]+/g,
-  /xapp-[a-zA-Z0-9-]+/g,
-  /xoxp-[a-zA-Z0-9-]+/g,
-  /Bearer\s+[a-zA-Z0-9._-]{20,}/g,
-  /ghp_[a-zA-Z0-9]{36,}/g,
-  /gho_[a-zA-Z0-9]{36,}/g,
-];
+import { redactPatterns } from "./redact.js";
 
 function redact(msg: string): string {
-  let result = msg;
-  for (const pattern of REDACT_PATTERNS) {
-    result = result.replace(pattern, "[REDACTED]");
-  }
-  return result;
+  return redactPatterns(msg);
 }
 
 type LogLevel = "debug" | "info" | "warn" | "error";
