@@ -277,10 +277,7 @@ export function GitHubSettingsView() {
             {[
               ["SOS_GITHUB_TOKEN", "GitHub PAT (Classic, repo + read:org)"],
               ["SOS_GITHUB_ORG", `Default: ${settings?.resolved.org || "octo-org"}`],
-              [
-                "SOS_GITHUB_TEAM_SLUG",
-                `Default: ${settings?.resolved.team_slug || "my-team"}`,
-              ],
+              ["SOS_GITHUB_TEAM_SLUG", `Default: ${settings?.resolved.team_slug || "my-team"}`],
               ["SOS_GITHUB_USERNAME", "Auto-detected from token"],
               ["SOS_GITHUB_HISTORY_DAYS", `Default: ${settings?.resolved.history_days || 365}`],
               ["SOS_GITHUB_SYNC_ENABLED", "true / false"],
