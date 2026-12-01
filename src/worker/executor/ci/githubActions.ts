@@ -56,8 +56,11 @@ export class GitHubActionsProvider implements CIProvider {
 
       return { status: "in_progress", url };
     } catch (err: unknown) {
-      log.warn("Failed to poll CI checks", { error: (err as Error).message });
-      return { status: "pending" };
+      const message = ((err as { stderr?: string }).stderr || (err as Error).message || "").trim();
+      // Right after a push GitHub may not have registered any checks yet.
+      if (/no checks reported/i.test(message)) return { status: "pending" };
+      log.warn("Failed to poll CI checks", { error: message });
+      return { status: "error", summary: message.slice(0, 300) };
     }
   }
 

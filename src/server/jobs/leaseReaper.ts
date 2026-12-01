@@ -1,8 +1,9 @@
 import { createLogger } from "../../shared/logger.js";
 import { nowDate } from "../../shared/time.js";
-import type { JobDoc, JobStatus } from "../../shared/types.js";
+import { ACTIVE_STATUSES, type JobDoc, type JobStatus } from "../../shared/types.js";
 import { getJobsCollection } from "../mongo.js";
 import type { NotificationPoster } from "../notifications/poster.js";
+import { maxJobAttempts } from "./jobRepo.js";
 
 const log = createLogger("server:leaseReaper");
 
@@ -27,38 +28,50 @@ export function stopLeaseReaper() {
   }
 }
 
-async function reapStaleJobs() {
+/** One reaper pass (exported for tests). */
+export async function reapStaleJobs() {
   try {
     const col = getJobsCollection();
     const now = nowDate();
     const cutoff = new Date(now.getTime() - GRACE_PERIOD_MS);
 
-    const staleJobs = (await col
-      .find({
-        status: { $in: ["RUNNING", "FIXING_CI"] as JobStatus[] },
-        lease_expires_at: { $lt: cutoff },
-      })
-      .toArray()) as JobDoc[];
+    const maxAttempts = maxJobAttempts();
+    // Stale: lease expired past the grace period, or expired at all once the
+    // job has used every attempt (it would never be re-claimed).
+    const staleFilter = {
+      status: { $in: [...ACTIVE_STATUSES] },
+      $or: [
+        { lease_expires_at: { $lt: cutoff } },
+        { lease_expires_at: { $lt: now }, attempt: { $gte: maxAttempts } },
+      ],
+    };
+    const staleJobs = (await col.find(staleFilter).toArray()) as JobDoc[];
 
     for (const job of staleJobs) {
+      const exhausted = (job.attempt ?? 0) >= maxAttempts;
       const result = await col.findOneAndUpdate(
-        {
-          task_id: job.task_id,
-          status: { $in: ["RUNNING", "FIXING_CI"] },
-          lease_expires_at: { $lt: cutoff },
-        },
+        { task_id: job.task_id, ...staleFilter },
         {
           $set: {
             status: "FAILED" as JobStatus,
             run_ended_at: now,
             updated_at: now,
-            error: {
-              code: "LEASE_EXPIRED",
-              message: `Job reaped: lease expired at ${job.lease_expires_at?.toISOString()} (${Math.round((now.getTime() - (job.lease_expires_at?.getTime() || 0)) / 1000)}s ago). Worker may have crashed.`,
-            },
+            error: exhausted
+              ? {
+                  code: "TOO_MANY_ATTEMPTS",
+                  message: `Job failed after ${job.attempt} attempts: its lease kept expiring (a worker crashed, or a step ran longer than the lease). Raise SOS_LEASE_SECONDS or SOS_JOB_MAX_ATTEMPTS if this is expected.`,
+                }
+              : {
+                  code: "LEASE_EXPIRED",
+                  message: `Job reaped: lease expired at ${job.lease_expires_at?.toISOString()} (${Math.round((now.getTime() - (job.lease_expires_at?.getTime() || 0)) / 1000)}s ago). Worker may have crashed.`,
+                },
           },
           $push: {
-            events: { at: now, type: "REAPED", payload: { reason: "lease_expired" } },
+            events: {
+              at: now,
+              type: "REAPED",
+              payload: { reason: exhausted ? "too_many_attempts" : "lease_expired" },
+            },
             // biome-ignore lint/suspicious/noExplicitAny: dynamic type
           } as any,
           $unset: { claimed_by: "", lease_expires_at: "" },

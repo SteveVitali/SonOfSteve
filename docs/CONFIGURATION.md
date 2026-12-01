@@ -39,7 +39,8 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SOS_REPO_REGISTRY` | No | Path to `repo-registry.yaml` (also used by server for PR listing and registry editor) |
 | `WEB_BASIC_AUTH_USER` | No | Optional basic auth for web UI |
 | `WEB_BASIC_AUTH_PASS` | No | Optional basic auth for web UI |
-| `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
+| `SOS_WORKER_PROCESSES` | No (default: 1) | Number of worker processes to auto-spawn on server startup; `0` disables. Keep it at 1 unless your repos are separate: worktree slots and repo locks are per-process |
+| `SOS_JOB_MAX_ATTEMPTS` | No (default: 3) | Times a job may be claimed. A job whose lease keeps expiring (a crashing worker, or a step longer than the lease) fails with `TOO_MANY_ATTEMPTS` instead of being re-run, and re-paid for, indefinitely |
 | `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
 | `SOS_ALLOWED_USERS` | No | Comma-separated Slack/Discord user IDs trusted like the owner (see [Who can do what](#who-can-do-what-in-slack-and-discord)) |
 | `SOS_ALLOWED_CHANNELS` | No (all) | Comma-separated Slack/Discord channel IDs the bot answers in; mentions elsewhere are ignored |
@@ -208,7 +209,7 @@ The worker reads from the same `.env` file.
 | `SOS_REQUESTED_BY_SLACK_USER` | **Yes** | Your Slack user ID |
 | `SOS_NODE_ID` | No (default: `local`) | Identifier for this machine |
 | `SOS_POLL_INTERVAL_SECONDS` | No (10) | Poll interval |
-| `SOS_LEASE_SECONDS` | No (120) | Lease duration per claim |
+| `SOS_LEASE_SECONDS` | No (120) | Lease duration per claim. The worker renews it every 15 s while it works (including during clones and test runs), so it only expires if the worker dies or hangs |
 | `SOS_WORKSPACE_ROOT` | **Yes** | Directory for clones/worktrees |
 | `SOS_REPO_REGISTRY` | **Yes** | Path to `repo-registry.yaml` |
 | `SOS_MAX_CI_FIX_ATTEMPTS` | No (2) | Max CI fix attempts |

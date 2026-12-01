@@ -6,6 +6,7 @@ import {
   parseGitHubPrUrl,
   partitionReviewers,
   run,
+  runAsync,
 } from "./safeExec.js";
 
 describe("isSafeRefName", () => {
@@ -115,5 +116,30 @@ describe("run", () => {
       },
     );
     expect(out).toBe("hello $(id)");
+  });
+});
+
+describe("runAsync", () => {
+  it("runs without a shell and resolves stdout", async () => {
+    const { stdout } = await runAsync(process.execPath, [
+      "-e",
+      "process.stdout.write(process.argv[1])",
+      "$(id)",
+    ]);
+    expect(stdout).toBe("$(id)");
+  });
+
+  it("rejects on non-zero exit with output attached", async () => {
+    await expect(
+      runAsync(process.execPath, ["-e", "process.stdout.write('boom'); process.exit(3)"]),
+    ).rejects.toMatchObject({ stdout: "boom" });
+  });
+
+  it("doesn't block the event loop while the child runs", async () => {
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 10);
+    await runAsync(process.execPath, ["-e", "setTimeout(() => {}, 150)"]);
+    clearInterval(timer);
+    expect(ticks).toBeGreaterThan(3);
   });
 });

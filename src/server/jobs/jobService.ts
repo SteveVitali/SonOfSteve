@@ -626,10 +626,14 @@ export async function retry(taskId: string): Promise<JobDoc | null> {
   const now = nowDate();
   const newTaskId = uuidv4();
 
+  // Carry over everything that defines *what* the job is (type, PR, inputs,
+  // planning), but none of the run state (claim, lease, results, plan).
   const doc: JobDoc = {
     task_id: newTaskId,
+    job_type: original.job_type,
     source: original.source.event_id ? { type: original.source.type } : original.source,
     requested_by: original.requested_by,
+    slack_requester: original.slack_requester,
     status: "QUEUED",
     created_at: now,
     updated_at: now,
@@ -639,9 +643,13 @@ export async function retry(taskId: string): Promise<JobDoc | null> {
     title: original.title,
     task_text: original.task_text,
     repo_hint: original.repo_hint,
+    pr_url: original.pr_url,
     test_level: original.test_level,
     ci_fix_enabled: original.ci_fix_enabled,
     reviewers: original.reviewers,
+    attachments: original.attachments,
+    needs_plan: original.needs_plan,
+    custom_instructions: original.custom_instructions,
     parent_task_id: original.task_id,
     events: [{ at: now, type: "QUEUED", payload: { source: "retry", parent: original.task_id } }],
   };

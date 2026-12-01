@@ -258,7 +258,6 @@ export function RepoCard({
               >
                 <option value="">None</option>
                 <option value="github_actions">GitHub Actions</option>
-                <option value="jenkins">Jenkins</option>
               </select>
             </div>
           </div>

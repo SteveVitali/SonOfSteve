@@ -1,14 +1,15 @@
 import type { Filter, Sort } from "mongodb";
 import { createLogger } from "../../shared/logger.js";
 import { addSeconds, nowDate } from "../../shared/time.js";
-import type {
-  CIInfo,
-  JobDoc,
-  JobError,
-  JobMetrics,
-  JobStatus,
-  JobType,
-  WebJobsQuery,
+import {
+  ACTIVE_STATUSES,
+  type CIInfo,
+  type JobDoc,
+  type JobError,
+  type JobMetrics,
+  type JobStatus,
+  type JobType,
+  type WebJobsQuery,
 } from "../../shared/types.js";
 import { getJobsCollection } from "../mongo.js";
 
@@ -31,6 +32,25 @@ export async function findJobByEventId(eventId: string): Promise<JobDoc | null> 
   return col.findOne({ "source.event_id": eventId }) as Promise<JobDoc | null>;
 }
 
+/**
+ * Maximum claims per job. A job whose lease keeps expiring (a crashing worker,
+ * or a step longer than the lease) is failed by the reaper instead of being
+ * re-claimed, and re-paid for, forever.
+ */
+export function maxJobAttempts(): number {
+  const n = Number.parseInt(process.env.SOS_JOB_MAX_ATTEMPTS ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 3;
+}
+
+/** An expired lease on an active job that still has attempts left. */
+function reclaimable(now: Date): Filter<JobDoc> {
+  return {
+    status: { $in: [...ACTIVE_STATUSES] },
+    lease_expires_at: { $lt: now },
+    $or: [{ attempt: { $exists: false } }, { attempt: { $lt: maxJobAttempts() } }],
+  };
+}
+
 export async function findPollableJobs(requestedBy: string, limit: number): Promise<JobDoc[]> {
   const col = getJobsCollection();
   const now = nowDate();
@@ -41,10 +61,8 @@ export async function findPollableJobs(requestedBy: string, limit: number): Prom
         status: "QUEUED",
         $or: [{ not_before: { $exists: false } }, { not_before: { $lte: now } }],
       },
-      {
-        status: { $in: ["RUNNING", "FIXING_CI"] },
-        lease_expires_at: { $lt: now },
-      },
+      // Includes PLANNING: a worker that died mid-plan used to strand the job.
+      reclaimable(now),
     ],
   };
   return col.find(filter).sort({ created_at: 1 }).limit(limit).toArray() as Promise<JobDoc[]>;
@@ -73,13 +91,7 @@ export async function atomicClaim(
     {
       task_id: taskId,
       requested_by: requestedBy,
-      $or: [
-        { status: "QUEUED" },
-        {
-          status: { $in: ["RUNNING", "FIXING_CI", "PLANNING"] },
-          lease_expires_at: { $lt: now },
-        },
-      ],
+      $or: [{ status: "QUEUED" }, reclaimable(now)],
     },
     {
       $set: {

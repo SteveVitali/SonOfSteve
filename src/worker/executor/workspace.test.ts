@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// execFile(file, args, opts, callback): succeed with empty output by default.
 vi.mock("node:child_process", () => ({
+  execFile: vi.fn(
+    (_f: string, _a: string[], _o: unknown, cb: (e: unknown, o: string, e2: string) => void) => {
+      cb(null, "", "");
+      return { stdin: null };
+    },
+  ),
   execFileSync: vi.fn(() => ""),
 }));
 
@@ -16,13 +23,21 @@ vi.mock("./repoLock.js", () => ({
 
 const { ensureClone } = await import("./workspace.js");
 const { existsSync } = await import("node:fs");
-const { execFileSync } = await import("node:child_process");
+const { execFile } = await import("node:child_process");
 const { withRepoLock } = await import("./repoLock.js");
 
 describe("ensureClone", () => {
   beforeEach(() => {
     vi.mocked(existsSync).mockReturnValue(false);
-    vi.mocked(execFileSync).mockImplementation(() => "");
+    vi.mocked(execFile).mockImplementation(((
+      _f: string,
+      _a: string[],
+      _o: unknown,
+      cb: (e: unknown, o: string, e2: string) => void,
+    ) => {
+      cb(null, "", "");
+      return { stdin: null };
+    }) as never);
   });
 
   afterEach(() => {
@@ -43,7 +58,7 @@ describe("ensureClone", () => {
 
     expect(result).toBe("/workspace/clones/my-repo");
     const calls = vi
-      .mocked(execFileSync)
+      .mocked(execFile)
       .mock.calls.map((c) => [c[0], ...((c[1] as string[]) ?? [])].join(" "));
     expect(calls.some((c) => (c as string).includes("git clone"))).toBe(true);
   });
@@ -62,7 +77,7 @@ describe("ensureClone", () => {
 
     expect(result).toBe("/workspace/clones/my-repo");
     const calls = vi
-      .mocked(execFileSync)
+      .mocked(execFile)
       .mock.calls.map((c) => [c[0], ...((c[1] as string[]) ?? [])].join(" "));
     expect(calls.some((c) => (c as string).includes("git fetch origin"))).toBe(true);
     expect(calls.some((c) => (c as string).includes("git clone"))).toBe(false);
@@ -85,9 +100,15 @@ describe("ensureClone", () => {
 
   it("returns clone dir even if fetch throws (lock released)", async () => {
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(execFileSync).mockImplementation(() => {
-      throw new Error("fetch failed");
-    });
+    vi.mocked(execFile).mockImplementation(((
+      _f: string,
+      _a: string[],
+      _o: unknown,
+      cb: (e: unknown, o: string, e2: string) => void,
+    ) => {
+      cb(new Error("fetch failed"), "", "");
+      return { stdin: null };
+    }) as never);
 
     const repo = {
       id: "my-repo",

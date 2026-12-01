@@ -188,6 +188,46 @@ describe("retry", () => {
     expect(retried?.test_level).toBe("fast");
   });
 
+  it("keeps the job's type, PR, inputs and planning settings", async () => {
+    const { job: original } = await createJobFromSlack({
+      event_id: "evt_retry_fields",
+      requested_by: "U_OWNER",
+      task_text: "address review comments",
+      channel_id: "C1",
+      thread_ts: "111.333",
+      needs_plan: true,
+      custom_instructions: "Be brief.",
+      attachments: [
+        { file_id: "F1", filename: "a.txt", mimetype: "text/plain", size_bytes: 1, base64: "YQ==" },
+      ],
+    });
+    const col = getJobsCollection();
+    await col.updateOne(
+      { task_id: original.task_id },
+      {
+        $set: {
+          status: "FAILED",
+          job_type: "respond_to_pr_comments",
+          pr_url: "https://github.com/o/r/pull/1",
+          plan: { summary: "old plan", generated_at: new Date() },
+          claimed_by: "node-1",
+          attempt: 3,
+        },
+      },
+    );
+
+    const retried = await retry(original.task_id);
+    expect(retried?.job_type).toBe("respond_to_pr_comments");
+    expect(retried?.pr_url).toBe("https://github.com/o/r/pull/1");
+    expect(retried?.needs_plan).toBe(true);
+    expect(retried?.custom_instructions).toBe("Be brief.");
+    expect(retried?.attachments).toHaveLength(1);
+    // Run state is not carried over.
+    expect(retried?.plan).toBeUndefined();
+    expect(retried?.claimed_by).toBeUndefined();
+    expect(retried?.attempt).toBeUndefined();
+  });
+
   it("strips event_id from source to avoid idempotency collision", async () => {
     const { job: original } = await createJobFromSlack({
       event_id: "evt_retry_2",

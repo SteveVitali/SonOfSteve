@@ -106,5 +106,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LLM-powered Slack message routing (Anthropic / OpenAI-compatible)
 - Slack thread context fetching and file attachment support
 - Worktree pool for efficient git workspace management
-- GitHub Actions and Jenkins CI provider support
+- GitHub Actions CI provider support
 - Repo registry with keyword-based auto-detection
