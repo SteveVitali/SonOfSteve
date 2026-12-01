@@ -380,16 +380,52 @@ function GithubQueryFields({ execution, onUpdate }: ExecutionFieldProps) {
   );
 }
 
+/** Comma-separated list of env var names, stored as string[] (undefined when empty). */
+function EnvAllowlistInput({ execution, onUpdate }: ExecutionFieldProps) {
+  const value: string[] = Array.isArray(execution.env) ? execution.env : [];
+  return (
+    <Field label="Server env vars to allow (comma-separated names)">
+      <TextInput
+        value={value.join(", ")}
+        onChange={(v) => {
+          const names = v
+            .split(",")
+            .map((n) => n.trim())
+            .filter(Boolean);
+          onUpdate("env", names.length > 0 ? names : undefined);
+        }}
+        placeholder="e.g. MY_SERVICE_TOKEN"
+        mono
+      />
+    </Field>
+  );
+}
+
 function ShellFields({ execution, onUpdate }: ExecutionFieldProps) {
   return (
     <>
-      <Field label="Command">
-        <MonoTextarea
-          value={execution.command || ""}
-          onChange={(v) => onUpdate("command", v)}
-          placeholder="sh -c '...'"
+      <div style={{ fontSize: 11, color: "var(--fg3)", marginBottom: 10, lineHeight: 1.5 }}>
+        Runs only when the server has <code>SOS_ENABLE_SHELL_ACTIONS=true</code>, and only for the
+        owner. Prefer <b>argv</b>: no shell, and each templated element becomes exactly one
+        argument. A <b>command</b> runs with <code>sh -c</code> and may not contain{" "}
+        <code>{"{{…}}"}</code>; read tool arguments from <code>$SOS_ARG_&lt;NAME&gt;</code>.
+      </div>
+      <Field label="argv (JSON array)">
+        <JsonTextarea
+          value={execution.argv}
+          onChange={(v) => onUpdate("argv", v)}
+          placeholder='["/usr/local/bin/my-script", "--", "{{args.name}}"]'
+          minHeight={40}
         />
       </Field>
+      <Field label="Command (sh -c, no templates)">
+        <MonoTextarea
+          value={execution.command || ""}
+          onChange={(v) => onUpdate("command", v || undefined)}
+          placeholder={'my-script --name "$SOS_ARG_NAME"'}
+        />
+      </Field>
+      <EnvAllowlistInput execution={execution} onUpdate={onUpdate} />
       <Field label="Timeout (seconds)">
         <NumberInput
           value={execution.timeout_seconds}
@@ -495,6 +531,7 @@ function WebhookFields({ execution, onUpdate }: ExecutionFieldProps) {
           minHeight={40}
         />
       </Field>
+      <EnvAllowlistInput execution={execution} onUpdate={onUpdate} />
       <Field label="Body (JSON)">
         <JsonTextarea
           value={execution.body}

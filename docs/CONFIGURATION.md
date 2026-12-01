@@ -8,7 +8,7 @@ All configuration is via environment variables in a single `.env` file (see `.en
 |---|---|---|
 | `SOS_SERVER_PORT` | No (default: 3006) | HTTP port |
 | `SOS_INTERNAL_API_TOKEN` | **Yes** | Shared secret for worker ↔ server auth |
-| `MONGO_URI` | No | MongoDB connection string. If not set, built from `MONGO_USERNAME`, `MONGO_PASSWORD`, and `MONGO_HOST` (Atlas defaults). |
+| `MONGO_URI` | No (default: `mongodb://localhost:27017`) | MongoDB connection string. The default matches `docker compose up -d`. For Atlas, use your `mongodb+srv://` string (legacy alternative: `MONGO_HOST` + `MONGO_USERNAME` + `MONGO_PASSWORD`). |
 | `MONGO_DB` | No (default: `son_of_steve`) | Database name |
 | `SLACK_APP_TOKEN` | No | Socket Mode app token (`xapp-...`). Slack is optional — leave blank to disable. |
 | `SLACK_BOT_TOKEN` | No | Bot OAuth token (`xoxb-...`). Required if Slack is enabled. |
@@ -40,21 +40,22 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `WEB_BASIC_AUTH_USER` | No | Optional basic auth for web UI |
 | `WEB_BASIC_AUTH_PASS` | No | Optional basic auth for web UI |
 | `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
+| `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
 
 ## GitHub Hub (Sync Engine)
 
-The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync. Configuration uses a three-tier precedence: MongoDB settings (from the UI Settings tab) > environment variables > hardcoded defaults.
+The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync. Configuration uses a three-tier precedence: MongoDB settings (from the UI Settings tab) > environment variables > defaults. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Sync starts at server startup, so restart after setting the org in the UI.
 
 | Variable | Required | Description |
 |---|---|---|
 | `SOS_GITHUB_TOKEN` | Only if GitHub Hub sync is used | GitHub Personal Access Token (classic PAT with `repo` + `read:org` scopes, SSO-authorized). Required for the sync engine. |
-| `SOS_GITHUB_ORG` | No (default: `octo-org`) | GitHub organization slug |
-| `SOS_GITHUB_TEAM_SLUG` | No (default: `my-team`) | GitHub team slug within the org |
+| `SOS_GITHUB_ORG` | Only if GitHub Hub sync is used | GitHub organization slug. No default; sync stays off without it. |
+| `SOS_GITHUB_TEAM_SLUG` | No | GitHub team slug within the org, used by team queries and recaps |
 | `SOS_GITHUB_USERNAME` | No | GitHub username for personal queries |
 | `SOS_GITHUB_HISTORY_DAYS` | No (default: `365`) | How many days of history to backfill |
 | `SOS_GITHUB_CHUNK_DAYS` | No (default: `28`) | Size of each backfill chunk in days |
 | `SOS_GITHUB_CHUNK_EPOCH` | No (default: `2024-01-01`) | Epoch anchor date for deterministic chunk boundaries |
-| `SOS_GITHUB_SYNC_ENABLED` | No (default: `true`) | Set to `false` to disable background sync |
+| `SOS_GITHUB_SYNC_ENABLED` | No (default: `true` once an org is set) | Set to `false` to keep background sync off |
 | `SOS_GITHUB_SYNC_HOT_INTERVAL` | No (default: `900`) | Seconds between hot syncs (open PRs) |
 | `SOS_GITHUB_SYNC_WARM_INTERVAL` | No (default: `3600`) | Seconds between warm syncs (org/team membership) |
 
