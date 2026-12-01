@@ -1,19 +1,17 @@
-import { execSync } from "node:child_process";
 import { createLogger } from "../../../shared/logger.js";
+import { gh } from "../safeExec.js";
 import type { CICheckResult, CIProvider } from "./ciProvider.js";
 
 const log = createLogger("worker:ci:github");
 
-function exec(cmd: string, cwd: string): string {
-  return execSync(cmd, { cwd, encoding: "utf-8", timeout: 30_000 }).trim();
-}
+const PR_CHECKS = ["pr", "checks", "--json", "name,state,bucket,link"];
 
 export class GitHubActionsProvider implements CIProvider {
   name = "github_actions";
 
   async pollChecks(worktreePath: string, _branch: string): Promise<CICheckResult> {
     try {
-      const raw = exec("gh pr checks --json name,state,bucket,link", worktreePath);
+      const raw = gh(PR_CHECKS, { cwd: worktreePath, timeoutMs: 30_000 });
       if (!raw) {
         return { status: "pending" };
       }
@@ -65,7 +63,7 @@ export class GitHubActionsProvider implements CIProvider {
 
   async getFailureSummary(worktreePath: string, _branch: string): Promise<string> {
     try {
-      const raw = exec("gh pr checks --json name,state,bucket,link", worktreePath);
+      const raw = gh(PR_CHECKS, { cwd: worktreePath, timeoutMs: 30_000 });
       const checks = JSON.parse(raw) as Array<{
         name: string;
         state: string;

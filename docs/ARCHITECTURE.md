@@ -326,8 +326,8 @@ Each action has an `execution` block that determines what happens when the LLM p
 | `job_list` | List recent jobs, render each with an item template |
 | `create_respond_job` | Create a respond-to-PR-comments job from a task_id or direct PR URL |
 | `github_query` | Dispatch to instant GitHub queries or run inline recap generation |
-| `shell` | Run a shell command and return stdout |
-| `webhook` | HTTP request to an external URL |
+| `shell` | Run a configured command and return stdout. **Off unless `SOS_ENABLE_SHELL_ACTIONS=true`; owner-only.** Use `argv` (no shell; each templated element becomes exactly one argument) or `command` (run with `sh -c`; templates are rejected, so read arguments from `$SOS_ARG_<NAME>` env vars). The child gets only `PATH`/`HOME`/`LANG`/`LC_ALL`/`TMPDIR` plus the server env vars listed in `env:` |
+| `webhook` | HTTP request to an external URL. Owner-only. `{{env.NAME}}` works in `url`/`headers`/`body` only for names listed in `env:`; templated values are URL-encoded in the URL and stripped of CR/LF in headers; `timeout_seconds` (default 30) |
 | `agent_task` | Create a job with custom YAML-defined instructions injected into the Claude prompt |
 | `leave_channel` | Leave the current Slack channel |
 | `dispatch` | Route to sub-executions based on a parameter value (polymorphic dispatch) |
@@ -343,6 +343,8 @@ Reply templates use a lightweight Mustache-style syntax:
 - `{{?var}}...{{/var}}` — conditional block (render only if truthy)
 - `{{args.field}}` — nested access into the LLM's tool arguments
 - `{{var | default:"fallback"}}` — default value if empty
+
+Rendering is single-pass: interpolated values are never scanned for `{{…}}` again, so text from users or the LLM can't inject template expressions. Server environment variables are **not** available to templates, except in a `webhook` execution's `url`/`headers`/`body` for the names its `env:` list allows.
 
 ### Extensibility
 

@@ -9,6 +9,7 @@ import { createKBWebRoutes, createKBWorkerRoutes } from "../kb/index.js";
 import { createMemoryRoutes } from "../memory/memoryRoutes.js";
 import type { SlackPoster } from "../slack/slackClient.js";
 import { createGitHubRoutes } from "./githubRoutes.js";
+import { createHealthHandler } from "./health.js";
 import { createWebRoutes } from "./webRoutes.js";
 import { createWorkerRoutes } from "./workerRoutes.js";
 
@@ -19,10 +20,8 @@ export function createRouter(
 ): Router {
   const router = Router();
 
-  // Health check endpoint — BUG: returns 500 instead of 200
-  router.get("/api/health", (_req, res) => {
-    res.status(500).json({ status: "error", message: "health check broken" });
-  });
+  // Health check: unauthenticated, reports MongoDB reachability only
+  router.get("/api/health", createHealthHandler());
 
   // Worker routes — require Bearer token
   router.use(
