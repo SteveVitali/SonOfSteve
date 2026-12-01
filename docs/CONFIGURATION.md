@@ -201,6 +201,23 @@ The worker reads from the same `.env` file.
 | `SOS_MAX_RUNTIME_MINUTES` | No (60) | Max job runtime |
 | `SOS_REQUIRE_LOCAL_TESTS_BEFORE_PR` | No (false) | Require local tests pass before PR |
 | `SOS_TEST_LEVEL_DEFAULT` | No (`fast`) | Default test level: `fast`/`full`/`none` |
+| `SOS_PR_COMMENT_AUTHORS` | No (`collaborators`) | Whose PR review comments a respond-to-comments job acts on: `collaborators` (repo owner, org members, collaborators) or `all` |
+
+### Agent containment
+
+The worker runs Claude Code with least privilege, because its instructions come from chat messages, thread context and PR comments written by other people:
+
+- **Environment allowlist.** The `claude` process (and every command it runs) gets only `PATH`, `HOME`, locale/temp/proxy variables, and Claude Code's own auth/provider settings (`ANTHROPIC_*`, `CLAUDE_CODE_*`, Bedrock/Vertex credentials). Slack, Discord, MongoDB, OpenAI, GitHub and `SOS_*` secrets never reach it. Pushing and opening PRs happen in the worker, outside the agent.
+- **No `--dangerously-skip-permissions`.** Coding runs use `--permission-mode acceptEdits` with Claude Code's [Bash sandbox](https://code.claude.com/docs/en/sandboxing): commands write only inside the worktree (plus package-manager caches), reach only package registries and GitHub, and can't read `~/.ssh`, `~/.aws`, `~/.config/gh` and similar. Planning and review-comment runs are read-only (`--permission-mode dontAsk` with `Read`, `Grep`, `Glob`, `LS`). The sandbox needs macOS, Linux or WSL2; if it can't start, the run fails instead of running unsandboxed.
+- **No configuration from the checked-out branch.** Only your user settings load (`--setting-sources user`), and only the MCP servers from `repo-registry.yaml` (`--strict-mcp-config`). A PR branch can't add hooks, permissions or MCP servers.
+- **Nothing raw is posted.** PR comment replies use Claude's closing summary, not the transcript, and every PR body, review, reply and job summary is scrubbed of known token formats and the values of secret-looking environment variables.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SOS_AGENT_PERMISSIONS` | `sandbox` | `bypass` restores `--dangerously-skip-permissions`. Only for workers that run inside a disposable container or VM with nothing worth stealing |
+| `SOS_AGENT_ALLOWED_DOMAINS` | (registries + GitHub) | Extra comma-separated hosts sandboxed commands may reach (e.g. a private registry) |
+| `SOS_AGENT_ALLOW_WRITE` | (package caches) | Extra comma-separated paths sandboxed commands may write |
+| `SOS_AGENT_ENV_PASSTHROUGH` | (none) | Extra comma-separated env var names to pass to the agent (e.g. `NPM_TOKEN`). Server secrets are dropped even if listed |
 
 ## MCP Servers
 
@@ -276,4 +293,4 @@ In this example, `my-api` jobs get both `github-notifications` (global) and `sen
 
 ### Security note
 
-MCP tools run with the same permissions as the Claude CLI session (which uses `--dangerously-skip-permissions`). The `allowed_tools` whitelist is the primary guardrail for limiting what MCP tools can do.
+MCP servers are started by Claude Code itself, outside the Bash sandbox, so they run with the worker's user permissions. The `allowed_tools` whitelist is the primary guardrail for limiting what MCP tools can do. Their resolved config (including `${VAR}` secrets) is written with mode `0600` and is unreadable to the agent's tools.
