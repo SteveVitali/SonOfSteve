@@ -42,29 +42,28 @@ An LLM provider is required for the bot to act on mentions: every @-mention is r
 
 Son of Steve supports **two LLM provider backends** for message routing. Choose whichever fits your setup:
 
-### Option A: Anthropic API
+### Option A: Anthropic API (default)
 
-Best for open-source / individual users. Calls the Anthropic API directly.
+Best for open-source / individual users. Calls the Anthropic API directly; this is the default whenever `SOS_LLM_BASE_URL` isn't set.
 
 ```bash
 # .env
-SOS_LLM_PROVIDER=anthropic                     # default is openai_compatible
-SOS_LLM_MODEL=claude-opus-4.5                  # optional, this is the default
-SOS_LLM_API_KEY=sk-ant-...                      # or set ANTHROPIC_API_KEY
+ANTHROPIC_API_KEY=sk-ant-...                    # or SOS_LLM_API_KEY
+SOS_LLM_MODEL=claude-sonnet-5-5                 # optional, this is the default
 ```
 
 1. Get an API key from [console.anthropic.com](https://console.anthropic.com)
 2. Add the key to your `.env` as shown above
 3. Restart the server
 
-### Option B: OpenAI-Compatible / LiteLLM (default)
+### Option B: OpenAI-Compatible / LiteLLM
 
 Best for teams that run a shared LLM proxy (e.g., [LiteLLM](https://docs.litellm.ai/)). Works with any service that exposes the OpenAI Chat Completions API with tool calling support.
 
 ```bash
 # .env
-SOS_LLM_PROVIDER=openai_compatible                 # optional, this is the default
-SOS_LLM_MODEL=anthropic/claude-sonnet-4-20250514   # model string your proxy expects
+SOS_LLM_PROVIDER=openai_compatible                 # optional: implied by SOS_LLM_BASE_URL
+SOS_LLM_MODEL=anthropic/claude-sonnet-5-5          # model string your proxy expects
 SOS_LLM_BASE_URL=https://litellm.example.com       # your LiteLLM / OpenAI-compatible endpoint
 SOS_LLM_API_KEY=your-bearer-token                   # sent as Authorization: Bearer <token>
 ```

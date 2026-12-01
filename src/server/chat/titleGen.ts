@@ -6,11 +6,13 @@ import { setTitle } from "./conversationRepo.js";
 const log = createLogger("server:chat:titleGen");
 
 let provider: LLMProvider | null = null;
-let configuredModel = getModelForRole("titleGeneration");
+/** Fixed model (tests); otherwise resolved per call so UI edits apply live. */
+let modelOverride: string | undefined;
+const currentModel = () => modelOverride || getModelForRole("titleGeneration");
 
-export function initChatTitleGenerator(llmProvider: LLMProvider, model: string) {
+export function initChatTitleGenerator(llmProvider: LLMProvider, model?: string) {
   provider = llmProvider;
-  configuredModel = model;
+  modelOverride = model;
 }
 
 const SYSTEM_PROMPT = `You generate very short titles for chat conversations. Given the user's first message, produce a concise title (max 8 words) that captures what the conversation is about. Do NOT include quotes. Output ONLY the title.`;
@@ -28,7 +30,7 @@ export async function generateConversationTitle(
 
   try {
     const response = await provider.chat({
-      model: configuredModel,
+      model: currentModel(),
       maxTokens: 60,
       system: SYSTEM_PROMPT,
       tools: [],

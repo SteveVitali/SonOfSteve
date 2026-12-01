@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { computeTokenCost, normalizeModelId } from "./modelPricing.js";
+
+const cost = (model: string) => computeTokenCost(model, 1_000_000, 1_000_000);
+
+describe("computeTokenCost", () => {
+  it("prices current models", () => {
+    expect(cost("claude-opus-5-5")).toBeCloseTo(24);
+    expect(cost("claude-sonnet-5-5")).toBeCloseTo(12);
+    expect(cost("claude-haiku-5-5")).toBeCloseTo(0.6);
+    expect(cost("claude-fable-5-2")).toBeCloseTo(48);
+    expect(cost("claude-opus-5")).toBeCloseTo(30);
+  });
+
+  it("never prices Opus 4.5+ at Opus 4 rates", () => {
+    expect(cost("claude-opus-4-5-20251101")).toBeCloseTo(30);
+    expect(cost("claude-opus-4-8")).toBeCloseTo(30);
+    expect(cost("claude-opus-4-20250514")).toBeCloseTo(90);
+  });
+
+  it("normalizes provider spellings and dotted aliases", () => {
+    expect(normalizeModelId("us.anthropic.claude-sonnet-4-5-20250929-v1:0")).toBe(
+      "claude-sonnet-4-5-20250929",
+    );
+    expect(normalizeModelId("anthropic/claude-opus-4.5")).toBe("claude-opus-4-5");
+    expect(normalizeModelId("claude-haiku-4-5@20251001")).toBe("claude-haiku-4-5");
+    expect(cost("anthropic.claude-opus-5-5")).toBeCloseTo(24);
+    expect(cost("claude-opus-4.5")).toBeCloseTo(30);
+  });
+
+  it("returns null for unknown models", () => {
+    expect(cost("gpt-4.1-mini")).toBeNull();
+    expect(cost("claude-unknown-9")).toBeNull();
+  });
+});
