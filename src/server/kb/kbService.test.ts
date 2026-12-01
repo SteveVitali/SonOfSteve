@@ -13,12 +13,14 @@ vi.mock("./kbRepo.js", () => ({
   incrementKBStats: vi.fn(),
   listDocuments: vi.fn(),
   addDocumentRecord: vi.fn(),
+  findDocumentRecord: vi.fn(),
   removeDocumentRecord: vi.fn(),
 }));
 
 vi.mock("./vectorStore.js", () => ({
   searchKBTable: vi.fn(),
   addToKBTable: vi.fn(),
+  replaceDocumentInKBTable: vi.fn(),
   countDocumentRows: vi.fn(),
   deleteDocumentFromKBTable: vi.fn(),
   dropKBTable: vi.fn(),
@@ -28,6 +30,7 @@ vi.mock("./vectorStore.js", () => ({
 vi.mock("./ftsStore.js", () => ({
   searchFTS: vi.fn().mockReturnValue([]),
   addToFTSIndex: vi.fn(),
+  replaceDocumentInFTS: vi.fn(),
   deleteDocumentFromFTS: vi.fn(),
   dropFTSIndex: vi.fn(),
   hasFTSIndex: vi.fn().mockReturnValue(true),
@@ -39,9 +42,12 @@ vi.mock("./embeddings.js", () => ({
 
 vi.mock("./ingestion.js", () => ({
   ingestFiles: vi.fn(),
+  isArchive: vi.fn().mockReturnValue(false),
+  removeStagedFiles: vi.fn(),
 }));
 
 import { getEmbeddingProvider } from "./embeddings.js";
+import { type FTSSearchResult, searchFTS } from "./ftsStore.js";
 import { listEnabledKBsByScope } from "./kbRepo.js";
 import {
   distanceToSimilarity,
@@ -53,6 +59,16 @@ import { searchKBTable } from "./vectorStore.js";
 const mockListEnabledKBsByScope = listEnabledKBsByScope as ReturnType<typeof vi.fn>;
 const mockSearchKBTable = searchKBTable as ReturnType<typeof vi.fn>;
 const mockGetEmbeddingProvider = getEmbeddingProvider as ReturnType<typeof vi.fn>;
+const mockSearchFTS = vi.mocked(searchFTS);
+
+function makeFTSHit(
+  kbId: string,
+  chunkId: string,
+  content: string,
+  bm25Score: number,
+): FTSSearchResult {
+  return { chunk_id: chunkId, kb_id: kbId, source_file: "test.md", content, bm25_score: bm25Score };
+}
 
 function makeKB(overrides: Partial<KnowledgeBase> = {}): KnowledgeBase {
   return {
@@ -358,6 +374,93 @@ describe("searchKnowledgeBases (two-stage routing)", () => {
     for (let i = 1; i < results.length; i++) {
       expect(results[i].score).toBeLessThanOrEqual(results[i - 1].score);
     }
+  });
+});
+
+describe("searchKnowledgeBases — ranks hybrid results by RRF fusion score", () => {
+  afterEach(() => {
+    mockSearchFTS.mockReset();
+    mockSearchFTS.mockReturnValue([]);
+  });
+
+  it("keeps the higher-rrf_score result when trimming, even if its raw score is lower", async () => {
+    const kb1 = makeKB({ kb_id: "kb-1", name: "KB One" });
+    const kb2 = makeKB({ kb_id: "kb-2", name: "KB Two" });
+    mockListEnabledKBsByScope.mockResolvedValue([kb1, kb2]);
+    mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
+
+    mockSearchKBTable
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 1.0 })]) // kb-1 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 0.1 })]) // kb-2 probe
+      // kb-1: "b" is a weak vector match (similarity 0.5) but also a keyword match
+      .mockResolvedValueOnce([
+        makeSearchResult({ kb_id: "kb-1", id: "b", content: "b", _distance: 1.0 }),
+      ])
+      // kb-2: "a" is a strong vector match (similarity 0.909) and nothing else
+      .mockResolvedValueOnce([
+        makeSearchResult({ kb_id: "kb-2", id: "a", content: "a", _distance: 0.1 }),
+      ]);
+    mockSearchFTS.mockImplementation((kbId: string) =>
+      kbId === "kb-1" ? [makeFTSHit("kb-1", "b", "b", 3.0)] : [],
+    );
+
+    const results = await searchKnowledgeBases({ query: "q", scopes: ["chat"], max_chunks: 1 });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].content).toBe("b");
+    expect(results[0].retrieval_source).toBe("both");
+    expect(results[0].score).toBeLessThan(0.909); // raw-score ranking would have kept "a"
+  });
+
+  it("orders the full list by rrf_score, not raw score", async () => {
+    const kb = makeKB({ kb_id: "kb-1", max_chunks_per_query: 10 });
+    mockListEnabledKBsByScope.mockResolvedValue([kb]);
+    mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
+    mockSearchKBTable
+      .mockResolvedValueOnce([makeSearchResult({ _distance: 0.1 })])
+      .mockResolvedValueOnce([
+        makeSearchResult({ id: "a", content: "a", _distance: 0.1 }),
+        makeSearchResult({ id: "b", content: "b", _distance: 1.0 }),
+      ]);
+    mockSearchFTS.mockReturnValue([makeFTSHit("kb-1", "b", "b", 3.0)]);
+
+    const results = await searchKnowledgeBases({ query: "q", scopes: ["chat"] });
+
+    expect(results.map((r) => r.content)).toEqual(["b", "a"]);
+    const [b, a] = results;
+    expect(b.rrf_score).toBeGreaterThan(a.rrf_score ?? 0);
+    expect(b.score).toBeLessThan(a.score); // raw score would have put "a" first
+  });
+
+  it("does not let an unbounded BM25 score outrank a better-fused hit from another KB", async () => {
+    const kb1 = makeKB({ kb_id: "kb-1", name: "KB One" });
+    const kb2 = makeKB({ kb_id: "kb-2", name: "KB Two" });
+    mockListEnabledKBsByScope.mockResolvedValue([kb1, kb2]);
+    mockGetEmbeddingProvider.mockReturnValue(mockEmbedder);
+
+    mockSearchKBTable
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-1", _distance: 0.25 })]) // kb-1 probe
+      .mockResolvedValueOnce([makeSearchResult({ kb_id: "kb-2", _distance: 1.0 })]) // kb-2 probe
+      .mockResolvedValueOnce([
+        makeSearchResult({ kb_id: "kb-1", id: "c1", content: "kb1 both", _distance: 0.25 }),
+      ])
+      .mockResolvedValueOnce([
+        makeSearchResult({ kb_id: "kb-2", id: "c2", content: "kb2 vector", _distance: 1.0 }),
+      ]);
+    mockSearchFTS.mockImplementation((kbId: string) =>
+      kbId === "kb-1"
+        ? [makeFTSHit("kb-1", "c1", "kb1 both", 2.0)]
+        : [makeFTSHit("kb-2", "c3", "kb2 keyword only", 14.2)],
+    );
+
+    const results = await searchKnowledgeBases({ query: "q", scopes: ["chat"] });
+
+    expect(results).toHaveLength(3);
+    expect(results[0].content).toBe("kb1 both");
+    const keywordIndex = results.findIndex((r) => r.content === "kb2 keyword only");
+    // Its raw BM25 score is the largest raw score of all, yet it is not ranked first
+    expect(results[keywordIndex].score).toBe(14.2);
+    expect(keywordIndex).toBeGreaterThan(0);
   });
 });
 

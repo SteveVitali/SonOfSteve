@@ -12,6 +12,7 @@ import {
   hasFTSIndex,
   initFTSStore,
   rebuildFTSIndex,
+  replaceDocumentInFTS,
   sanitizeFTSQuery,
   searchFTS,
 } from "./ftsStore.js";
@@ -93,6 +94,29 @@ describe("deleteDocumentFromFTS", () => {
   it("is a no-op when index does not exist", () => {
     // Should not throw
     deleteDocumentFromFTS("nonexistent-kb", "file.md");
+  });
+});
+
+describe("replaceDocumentInFTS", () => {
+  it("swaps one document's rows and leaves other documents untouched", () => {
+    addToFTSIndex(KB_ID, [
+      { chunk_id: "old1", kb_id: KB_ID, source_file: "doc.md", content: "obsolete wombat text" },
+      { chunk_id: "old2", kb_id: KB_ID, source_file: "doc.md", content: "more wombat text" },
+      { chunk_id: "other", kb_id: KB_ID, source_file: "other.md", content: "unrelated wombat" },
+    ]);
+
+    replaceDocumentInFTS(KB_ID, "doc.md", [
+      { chunk_id: "new1", kb_id: KB_ID, source_file: "doc.md", content: "fresh platypus text" },
+    ]);
+
+    expect(countFTSRows(KB_ID)).toBe(2);
+    expect(searchFTS(KB_ID, "wombat", 10).map((r) => r.chunk_id)).toEqual(["other"]);
+    expect(searchFTS(KB_ID, "platypus", 10).map((r) => r.chunk_id)).toEqual(["new1"]);
+  });
+
+  it("creates the index when it does not exist yet", () => {
+    replaceDocumentInFTS(KB_ID, "doc.md", makeRecords(2, "doc.md"));
+    expect(countFTSRows(KB_ID)).toBe(2);
   });
 });
 

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { hybridSearch } from "./hybridSearch.js";
+import type { KBSearchResult } from "../../shared/kbTypes.js";
+import { compareByFusedScore, fusedScore, hybridSearch } from "./hybridSearch.js";
 
 // ─── Mocks ──────────────────────────────────────────────────
 
@@ -263,5 +264,75 @@ describe("hybridSearch", () => {
 
     expect(mockSearchKBTable).toHaveBeenCalledWith("kb1", [1, 2, 3], 50);
     expect(mockSearchFTS).toHaveBeenCalledWith("kb1", "test", 50);
+  });
+});
+
+describe("compareByFusedScore / fusedScore", () => {
+  function result(overrides: Partial<KBSearchResult>): KBSearchResult {
+    return {
+      content: "c",
+      source_file: "f.md",
+      kb_name: "kb",
+      kb_id: "kb1",
+      score: 0,
+      metadata: {},
+      ...overrides,
+    };
+  }
+
+  it("uses rrf_score when present and raw score otherwise", () => {
+    expect(fusedScore(result({ score: 9, rrf_score: 0.02 }))).toBe(0.02);
+    expect(fusedScore(result({ score: 0.7 }))).toBe(0.7);
+  });
+
+  it("orders by rrf_score even when raw scores disagree", () => {
+    const highRawLowFused = result({
+      content: "bm25",
+      score: 14.2,
+      rrf_score: 1 / 61,
+      retrieval_source: "keyword",
+    });
+    const lowRawHighFused = result({
+      content: "both",
+      score: 0.5,
+      rrf_score: 1 / 61 + 1 / 62,
+      retrieval_source: "both",
+    });
+
+    const sorted = [highRawLowFused, lowRawHighFused].sort(compareByFusedScore);
+
+    expect(sorted.map((r) => r.content)).toEqual(["both", "bm25"]);
+  });
+
+  it("breaks exact ties by raw score only when retrieval sources match", () => {
+    const tie = 1 / 61;
+    const vecHigh = result({
+      content: "v-high",
+      score: 0.9,
+      rrf_score: tie,
+      retrieval_source: "vector",
+    });
+    const vecLow = result({
+      content: "v-low",
+      score: 0.4,
+      rrf_score: tie,
+      retrieval_source: "vector",
+    });
+    const keyword = result({
+      content: "kw",
+      score: 20,
+      rrf_score: tie,
+      retrieval_source: "keyword",
+    });
+
+    expect([vecLow, vecHigh].sort(compareByFusedScore).map((r) => r.content)).toEqual([
+      "v-high",
+      "v-low",
+    ]);
+    // Different sources: raw scores are on different scales, so keep input order
+    expect([vecLow, keyword].sort(compareByFusedScore).map((r) => r.content)).toEqual([
+      "v-low",
+      "kw",
+    ]);
   });
 });

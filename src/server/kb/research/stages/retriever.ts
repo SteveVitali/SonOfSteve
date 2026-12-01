@@ -11,7 +11,7 @@ import type {
   ResearchConfig,
   RetrievalRecord,
 } from "../../../../shared/researchTypes.js";
-import { hybridSearch } from "../../hybridSearch.js";
+import { compareByFusedScore, hybridSearch } from "../../hybridSearch.js";
 import { listEnabledKBsByScope } from "../../kbRepo.js";
 import { distanceToSimilarity } from "../../kbService.js";
 import { searchKBTable } from "../../vectorStore.js";
@@ -131,8 +131,9 @@ export async function runRetriever(
     }
   }
 
-  // Deduplicate across all queries
-  allChunks.sort((a, b) => b.score - a.score);
+  // Rank by RRF fusion score (raw score mixes similarity and BM25 scales),
+  // then deduplicate across all queries keeping the best-ranked copy.
+  allChunks.sort(compareByFusedScore);
   const deduped = deduplicateChunks(allChunks);
 
   // Compute source breakdown over deduped chunks

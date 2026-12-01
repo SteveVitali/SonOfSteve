@@ -142,6 +142,24 @@ export interface FTSSearchResult {
 // Write operations
 // ---------------------------------------------------------------------------
 
+const INSERT_SQL =
+  "INSERT INTO chunks_fts (chunk_id, kb_id, source_file, content, section, page, file_path, parent_dir) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+
+function insertRows(statement: Database.Statement, rows: FTSRecord[]): void {
+  for (const row of rows) {
+    statement.run(
+      row.chunk_id,
+      row.kb_id,
+      row.source_file,
+      row.content,
+      row.section ?? "",
+      row.page ?? 0,
+      row.file_path ?? "",
+      row.parent_dir ?? "",
+    );
+  }
+}
+
 /**
  * Insert chunks into the FTS index for a knowledge base.
  */
@@ -149,27 +167,30 @@ export function addToFTSIndex(kbId: string, records: FTSRecord[]): void {
   if (records.length === 0) return;
 
   const db = getDb(kbId);
-  const insert = db.prepare(
-    "INSERT INTO chunks_fts (chunk_id, kb_id, source_file, content, section, page, file_path, parent_dir) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  );
-
-  const insertMany = db.transaction((rows: FTSRecord[]) => {
-    for (const row of rows) {
-      insert.run(
-        row.chunk_id,
-        row.kb_id,
-        row.source_file,
-        row.content,
-        row.section ?? "",
-        row.page ?? 0,
-        row.file_path ?? "",
-        row.parent_dir ?? "",
-      );
-    }
-  });
+  const insert = db.prepare(INSERT_SQL);
+  const insertMany = db.transaction((rows: FTSRecord[]) => insertRows(insert, rows));
 
   insertMany(records);
   log.info("FTS records added", { kbId, count: records.length });
+}
+
+/**
+ * Replace all FTS records for one source file with `records`, atomically
+ * (delete + insert in a single SQLite transaction). Used when a document is
+ * re-uploaded so its old keyword entries don't linger next to the new ones.
+ */
+export function replaceDocumentInFTS(kbId: string, sourceFile: string, records: FTSRecord[]): void {
+  const db = getDb(kbId);
+  const remove = db.prepare("DELETE FROM chunks_fts WHERE source_file = ?");
+  const insert = db.prepare(INSERT_SQL);
+  const replace = db.transaction((rows: FTSRecord[]) => {
+    const { changes } = remove.run(sourceFile);
+    insertRows(insert, rows);
+    return changes;
+  });
+
+  const removed = replace(records);
+  log.info("FTS document replaced", { kbId, sourceFile, removed, added: records.length });
 }
 
 /**
