@@ -45,9 +45,21 @@ export function resolveMongoUri(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export function loadServerConfig() {
+  const internalApiToken = required("SOS_INTERNAL_API_TOKEN");
+  const webBasicAuthUser = process.env.WEB_BASIC_AUTH_USER || undefined;
+  const webBasicAuthPass = process.env.WEB_BASIC_AUTH_PASS || undefined;
+  if (!!webBasicAuthUser !== !!webBasicAuthPass) {
+    // A half-set pair used to silently disable web auth.
+    log.error("WEB_BASIC_AUTH_USER and WEB_BASIC_AUTH_PASS must be set together");
+    process.exit(1);
+  }
   return {
     port: optionalInt("SOS_SERVER_PORT", 3000),
-    internalApiToken: required("SOS_INTERNAL_API_TOKEN"),
+    /** Interface to listen on. Loopback by default; set 0.0.0.0 to expose. */
+    host: optional("SOS_SERVER_HOST", "127.0.0.1"),
+    internalApiToken,
+    /** Token for the web UI/API. Defaults to the worker token. */
+    webApiToken: process.env.SOS_WEB_TOKEN || internalApiToken,
     mongoUri: resolveMongoUri(),
     mongoDb: optional("MONGO_DB", "son_of_steve"),
     slackAppToken: process.env.SLACK_APP_TOKEN || "",
@@ -63,8 +75,8 @@ export function loadServerConfig() {
     jobHeartbeatSeconds: optionalInt("JOB_HEARTBEAT_SECONDS", 15),
     jobMaxRuntimeMinutes: optionalInt("JOB_MAX_RUNTIME_MINUTES", 60),
     jobMaxCiFixAttempts: optionalInt("JOB_MAX_CI_FIX_ATTEMPTS", 2),
-    webBasicAuthUser: process.env.WEB_BASIC_AUTH_USER,
-    webBasicAuthPass: process.env.WEB_BASIC_AUTH_PASS,
+    webBasicAuthUser,
+    webBasicAuthPass,
     llmProvider: (process.env.SOS_LLM_PROVIDER || "openai_compatible") as
       | "anthropic"
       | "openai_compatible",
