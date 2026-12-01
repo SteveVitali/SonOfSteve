@@ -28,7 +28,10 @@ export function createRouter(
   router.use(
     "/api/worker",
     internalAuth(config.internalApiToken),
-    createWorkerRoutes(slackPoster, discordPoster),
+    createWorkerRoutes(slackPoster, discordPoster, {
+      slack: config.slackJobOwner,
+      discord: config.discordJobOwner,
+    }),
   );
   router.use("/api/worker/kb", internalAuth(config.internalApiToken), createKBWorkerRoutes());
   router.use(

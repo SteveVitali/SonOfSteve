@@ -185,6 +185,12 @@ export interface ActionKBConfig {
 
 export interface ActionDef {
   enabled: boolean;
+  /**
+   * Restrict to the owner and SOS_ALLOWED_USERS. Defaults to true for every
+   * action except plain `reply` actions (chat, no_op). Others don't even see
+   * owner-only actions as tools.
+   */
+  owner_only?: boolean;
   description: string;
   routing_hint?: string;
   parameters: Record<string, ParamDef>;

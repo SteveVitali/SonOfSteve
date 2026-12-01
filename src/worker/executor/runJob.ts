@@ -244,8 +244,9 @@ export async function runJob(
         const messages = await api.fetchSlackThread(job.slack.channel_id, job.slack.thread_ts);
         if (messages.length > 0) {
           threadContext = messages
+            // Mark messages from people who can't direct the bot (see auth/chatAccess.ts).
             // biome-ignore lint/suspicious/noExplicitAny: dynamic type
-            .map((m: any) => `[${m.user}]: ${m.text}`)
+            .map((m: any) => `[${m.user}${m.trusted === false ? " · untrusted" : ""}]: ${m.text}`)
             .join("\n")
             .slice(0, 5000);
         }

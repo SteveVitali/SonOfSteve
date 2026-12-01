@@ -1,5 +1,6 @@
 import { createLogger } from "../../shared/logger.js";
 import type { JobAttachment } from "../../shared/types.js";
+import { isOwnerOnlyAction, isTrustedContext, OWNER_ONLY_REPLY } from "../auth/chatAccess.js";
 import { executeAction } from "../routing/executors.js";
 import { getRoutingConfig } from "../routing/index.js";
 import type { RoutedAction } from "./messageRouter.js";
@@ -25,6 +26,16 @@ export interface CommandContext {
   githubUsername?: string;
   githubOrg?: string;
   githubTeamSlug?: string;
+  /**
+   * Sender is the owner or in SOS_ALLOWED_USERS (see auth/chatAccess.ts).
+   * Unset = fall back to `userId === ownerId`. Web requests are always trusted.
+   */
+  trusted?: boolean;
+  /**
+   * The thread this came from has messages from untrusted people. Jobs created
+   * from it go through plan confirmation so the owner sees the plan first.
+   */
+  untrustedThreadContext?: boolean;
 }
 
 /**
@@ -45,6 +56,15 @@ export async function executeCommand(
       // Unknown action — treat as chat (passthrough)
       log.warn("No action definition found in routing config", { command });
       return { reply: action.reply, actionTaken: "chat" };
+    }
+
+    if (isOwnerOnlyAction(actionDef) && !isTrustedContext(ctx)) {
+      log.warn("Untrusted user attempted owner-only action", {
+        command,
+        userId: ctx.userId,
+        source: ctx.source,
+      });
+      return { reply: OWNER_ONLY_REPLY, actionTaken: "owner_only: denied" };
     }
 
     return await executeAction(action, ctx, actionDef.execution);

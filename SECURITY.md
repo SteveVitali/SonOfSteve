@@ -25,6 +25,7 @@ Include:
 Son of Steve executes CLI commands (Claude Code, git, gh) on the host machine. Operators should be aware of the following:
 
 - **Worker processes run with the permissions of the host user.** Do not run workers as root.
+- **Chat is untrusted by default.** Only the owner and `SOS_ALLOWED_USERS` can trigger jobs and other side effects from Slack or Discord; everyone else can only chat, rate-limited, without access to jobs, the knowledge base or memory. See [Who can do what](docs/CONFIGURATION.md#who-can-do-what-in-slack-and-discord).
 - **`SOS_INTERNAL_API_TOKEN`** is a shared secret between the server and workers. Treat it like a password.
 - **Slack tokens** (`SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`) should be stored securely and never committed to version control.
 - **MongoDB credentials** should use authentication and, for Atlas, IP allowlisting.

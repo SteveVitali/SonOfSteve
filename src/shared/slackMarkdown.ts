@@ -16,7 +16,25 @@ export function slackToMarkdown(text: string): string {
  * Applied before sending messages to Slack so that headings, links,
  * and tables render correctly in Slack's format.
  */
+/**
+ * Render Slack broadcast and group mentions (`<!channel>`, `<!here>`,
+ * `<!everyone>`, `<!subteam^…>`) as plain text so bot output, which can echo
+ * user or LLM text, never pings a whole channel or user group.
+ */
+export function neutralizeBroadcastMentions(text: string): string {
+  return text
+    .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/gi, "@$1")
+    .replace(
+      /<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/gi,
+      (_m, label: string | undefined) => label || "@group",
+    );
+}
+
 export function markdownToSlack(text: string): string {
+  return neutralizeBroadcastMentions(convertMarkdownToSlack(text));
+}
+
+function convertMarkdownToSlack(text: string): string {
   const lines = text.split("\n");
   const out: string[] = [];
   let i = 0;
