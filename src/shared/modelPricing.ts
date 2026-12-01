@@ -1,7 +1,8 @@
 /**
  * Model pricing lookup for cost estimation.
- * Prices are per token in USD, sourced from public Anthropic pricing.
- * Used as a fallback when direct cost is not available from the provider.
+ * Prices are per token in USD, from public Anthropic pricing (2026-12).
+ * Used only as a fallback when the provider doesn't report a cost (Claude
+ * Code reports `total_cost_usd` itself).
  */
 
 interface ModelPrice {
@@ -9,31 +10,63 @@ interface ModelPrice {
   output_per_token: number;
 }
 
-// Prices in USD per token (not per million tokens)
-const MODEL_PRICES: Record<string, ModelPrice> = {
-  "claude-sonnet-4-20250514": { input_per_token: 3e-6, output_per_token: 15e-6 },
-  "claude-opus-4-20250514": { input_per_token: 15e-6, output_per_token: 75e-6 },
-  "claude-3-5-sonnet-20241022": { input_per_token: 3e-6, output_per_token: 15e-6 },
-  "claude-3-5-haiku-20241022": { input_per_token: 0.8e-6, output_per_token: 4e-6 },
-  "claude-3-opus-20240229": { input_per_token: 15e-6, output_per_token: 75e-6 },
-  "claude-3-haiku-20240307": { input_per_token: 0.25e-6, output_per_token: 1.25e-6 },
+const perMTok = (input: number, output: number): ModelPrice => ({
+  input_per_token: input / 1e6,
+  output_per_token: output / 1e6,
+});
+
+/**
+ * Prices by model family. A model matches a family when its normalized ID
+ * equals the key or continues it with "-" (a date or version suffix); the
+ * longest matching key wins, so "claude-opus-4-5" never falls back to the
+ * pricier "claude-opus-4".
+ */
+const FAMILY_PRICES: Record<string, ModelPrice> = {
+  "claude-fable-5-2": perMTok(8, 40),
+  "claude-fable-5-1": perMTok(10, 50),
+  "claude-fable-5": perMTok(10, 50),
+  "claude-opus-5-5": perMTok(4, 20),
+  "claude-opus-5": perMTok(5, 25),
+  "claude-opus-4-8": perMTok(5, 25),
+  "claude-opus-4-7": perMTok(5, 25),
+  "claude-opus-4-6": perMTok(5, 25),
+  "claude-opus-4-5": perMTok(5, 25),
+  "claude-opus-4-1": perMTok(15, 75),
+  "claude-opus-4": perMTok(15, 75),
+  "claude-sonnet-5-5": perMTok(2, 10),
+  "claude-sonnet-5": perMTok(2, 10),
+  "claude-sonnet-4": perMTok(3, 15),
+  // Haiku 5.5 has a second rate card above 100K-token prompts ($0.50/$2.50);
+  // the lower card is used here.
+  "claude-haiku-5-5": perMTok(0.1, 0.5),
+  "claude-haiku-4-5": perMTok(1, 5),
+  "claude-3-7-sonnet": perMTok(3, 15),
+  "claude-3-5-sonnet": perMTok(3, 15),
+  "claude-3-5-haiku": perMTok(0.8, 4),
+  "claude-3-opus": perMTok(15, 75),
+  "claude-3-haiku": perMTok(0.25, 1.25),
 };
 
-// Fallback prefixes: match "claude-sonnet-4-*" style model strings
-const PREFIX_PRICES: Array<{ prefix: string; price: ModelPrice }> = [
-  { prefix: "claude-sonnet-4", price: MODEL_PRICES["claude-sonnet-4-20250514"] },
-  { prefix: "claude-opus-4", price: MODEL_PRICES["claude-opus-4-20250514"] },
-  { prefix: "claude-3-5-sonnet", price: MODEL_PRICES["claude-3-5-sonnet-20241022"] },
-  { prefix: "claude-3-5-haiku", price: MODEL_PRICES["claude-3-5-haiku-20241022"] },
-  { prefix: "claude-3-opus", price: MODEL_PRICES["claude-3-opus-20240229"] },
-  { prefix: "claude-3-haiku", price: MODEL_PRICES["claude-3-haiku-20240307"] },
-];
+const FAMILIES_LONGEST_FIRST = Object.keys(FAMILY_PRICES).sort((a, b) => b.length - a.length);
+
+/**
+ * Normalize provider-specific spellings: Bedrock/Vertex prefixes and
+ * suffixes ("anthropic.claude-…-v1:0", "claude-…@20251001"), gateway
+ * prefixes ("anthropic/claude-…"), and dotted aliases ("claude-opus-4.5").
+ */
+export function normalizeModelId(model: string): string {
+  let m = model.trim().toLowerCase();
+  m = m.replace(/^.*\//, ""); // "anthropic/claude-…"
+  m = m.replace(/^(?:[a-z]{2,4}\.)?anthropic\./, ""); // "us.anthropic.claude-…"
+  m = m.replace(/[@:].*$/, ""); // "@20251001", ":0"
+  m = m.replace(/-v\d+$/, "");
+  return m.replace(/(\d)\.(\d)/g, "$1-$2");
+}
 
 function findPrice(model: string): ModelPrice | null {
-  const exact = MODEL_PRICES[model];
-  if (exact) return exact;
-  for (const { prefix, price } of PREFIX_PRICES) {
-    if (model.startsWith(prefix)) return price;
+  const m = normalizeModelId(model);
+  for (const key of FAMILIES_LONGEST_FIRST) {
+    if (m === key || m.startsWith(`${key}-`)) return FAMILY_PRICES[key];
   }
   return null;
 }

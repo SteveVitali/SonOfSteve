@@ -16,7 +16,11 @@ export interface LLMClientConfig {
   model: string;
   api_key: string;
   base_url: string;
-  temperature: number;
+  /**
+   * Sent only when set. Newer Claude models reject sampling parameters, so
+   * omitting it keeps Claude-backed gateways working.
+   */
+  temperature?: number;
   max_tokens: number;
 }
 
@@ -25,7 +29,9 @@ export function loadResearchLLMConfig(): LLMClientConfig {
     model: getModelForRole("research"),
     api_key: process.env.SOS_RESEARCH_LLM_API_KEY || process.env.OPENAI_API_KEY || "",
     base_url: process.env.SOS_RESEARCH_LLM_BASE_URL || "https://api.openai.com/v1",
-    temperature: parseFloat(process.env.SOS_RESEARCH_LLM_TEMPERATURE || "0.0"),
+    temperature: process.env.SOS_RESEARCH_LLM_TEMPERATURE
+      ? parseFloat(process.env.SOS_RESEARCH_LLM_TEMPERATURE)
+      : undefined,
     max_tokens: parseInt(process.env.SOS_RESEARCH_LLM_MAX_TOKENS || "2048", 10),
   };
 }
@@ -138,9 +144,9 @@ export function createResearchLLMClient(overrides?: Partial<LLMClientConfig>): L
     const body: Record<string, unknown> = {
       model: cfg.model,
       messages,
-      temperature: cfg.temperature,
       max_tokens: options?.max_tokens ?? cfg.max_tokens,
     };
+    if (cfg.temperature !== undefined) body.temperature = cfg.temperature;
 
     if (options?.json_mode) {
       body.response_format = { type: "json_object" };

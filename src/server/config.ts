@@ -1,5 +1,4 @@
 import { createLogger } from "../shared/logger.js";
-import { getModelForRole } from "../shared/modelConfig.js";
 
 const log = createLogger("server:config");
 
@@ -44,6 +43,23 @@ export function resolveMongoUri(env: NodeJS.ProcessEnv = process.env): string {
   return DEFAULT_MONGO_URI;
 }
 
+/**
+ * The routing LLM provider. Explicit SOS_LLM_PROVIDER wins; otherwise a base
+ * URL means an OpenAI-compatible gateway, and anything else means Anthropic
+ * directly (so setting just ANTHROPIC_API_KEY works).
+ */
+export function resolveLlmProvider(
+  env: NodeJS.ProcessEnv = process.env,
+): "anthropic" | "openai_compatible" {
+  const explicit = env.SOS_LLM_PROVIDER;
+  if (explicit === "anthropic" || explicit === "openai_compatible") return explicit;
+  if (explicit) {
+    log.error(`Unknown SOS_LLM_PROVIDER "${explicit}" (use "anthropic" or "openai_compatible")`);
+    process.exit(1);
+  }
+  return env.SOS_LLM_BASE_URL ? "openai_compatible" : "anthropic";
+}
+
 export function loadServerConfig() {
   const internalApiToken = required("SOS_INTERNAL_API_TOKEN");
   const webBasicAuthUser = process.env.WEB_BASIC_AUTH_USER || undefined;
@@ -77,10 +93,7 @@ export function loadServerConfig() {
     jobMaxCiFixAttempts: optionalInt("JOB_MAX_CI_FIX_ATTEMPTS", 2),
     webBasicAuthUser,
     webBasicAuthPass,
-    llmProvider: (process.env.SOS_LLM_PROVIDER || "openai_compatible") as
-      | "anthropic"
-      | "openai_compatible",
-    llmModel: getModelForRole("routing"),
+    llmProvider: resolveLlmProvider(),
     llmApiKey: process.env.SOS_LLM_API_KEY || process.env.ANTHROPIC_API_KEY || "",
     llmBaseUrl: process.env.SOS_LLM_BASE_URL || "",
     maxThreadMessages: optionalInt("SOS_MAX_THREAD_MESSAGES", 20),

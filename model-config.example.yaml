@@ -1,0 +1,23 @@
+# Model config: per-role model overrides. Copy to model-config.yaml (or let the
+# server create it) and edit here or in the web UI's Models page.
+#
+# Precedence: this file > environment variables > built-in defaults. If a value
+# here disagrees with an env var, the server logs a warning at startup.
+#
+# Routing and titles use the main LLM provider (Anthropic by default, so use
+# Claude model IDs with hyphens, e.g. claude-sonnet-5-5). Research, memory and
+# context use the OpenAI-compatible endpoint (api.openai.com unless their
+# *_BASE_URL env var points at a gateway such as LiteLLM).
+
+# routing: claude-sonnet-5-5          # Env: SOS_LLM_MODEL
+# titleGeneration: claude-haiku-5-5   # Env: SOS_TITLE_MODEL (default: inherits routing)
+# research: gpt-4.1-mini              # Env: SOS_RESEARCH_LLM_MODEL
+# raptorSummarization: gpt-4.1-mini   # Env: SOS_RAPTOR_MODEL (default: inherits research)
+# embedding: text-embedding-3-small   # Env: SOS_EMBEDDING_MODEL
+# imageGeneration: gpt-image-1        # Env: SOS_IMAGE_MODEL
+# memory: gpt-4.1-mini                # Env: SOS_MEMORY_MODEL
+# context: gpt-4.1-mini               # Env: SOS_CONTEXT_MODEL
+
+# Main LLM provider (also settable via SOS_LLM_PROVIDER / SOS_LLM_BASE_URL / SOS_LLM_API_KEY):
+# provider: anthropic                 # or openai_compatible (requires base_url)
+# base_url: https://litellm.example.com
