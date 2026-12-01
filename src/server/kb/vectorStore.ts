@@ -188,6 +188,9 @@ export async function searchKBTable(
   const table = await conn.openTable(name);
   const results = await table
     .vectorSearch(queryVector)
+    // Cosine distance (1 - cosine similarity). LanceDB's default is L2, which
+    // made every similarity threshold meaningless (see distanceToSimilarity).
+    .distanceType("cosine")
     .select([
       "id",
       "kb_id",

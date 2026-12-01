@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { distanceToSimilarity } from "./kbService.js";
 import {
   closeVectorStore,
   countDocumentRows,
@@ -9,6 +10,7 @@ import {
   initVectorStore,
   listDocumentChunks,
   replaceDocumentInKBTable,
+  searchKBTable,
   type VectorRecord,
 } from "./vectorStore.js";
 
@@ -101,5 +103,24 @@ describe("replaceDocumentInKBTable", () => {
 
     expect(await countDocumentRows(kbId, "a.md")).toBe(0);
     expect(await countDocumentRows(kbId, "b.md")).toBe(1);
+  });
+});
+
+describe("searchKBTable uses cosine distance", () => {
+  it("scores by direction, not magnitude", async () => {
+    const at = (id: string, vector: number[]) => ({ ...record("kb-cos", id, "f.md", id), vector });
+    await replaceDocumentInKBTable("kb-cos", "f.md", [
+      at("same", [10, 0, 0, 0]), // same direction, 10x longer
+      at("diag", [1, 1, 0, 0]), // 45 degrees
+      at("orth", [0, 1, 0, 0]), // orthogonal
+    ]);
+
+    const results = await searchKBTable("kb-cos", [1, 0, 0, 0], 3);
+    const sim = Object.fromEntries(results.map((r) => [r.id, distanceToSimilarity(r._distance)]));
+
+    expect(sim.same).toBeCloseTo(1, 5); // L2 would have put this far away
+    expect(sim.diag).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(sim.orth).toBeCloseTo(0, 5);
+    expect(results.map((r) => r.id)).toEqual(["same", "diag", "orth"]);
   });
 });
