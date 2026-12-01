@@ -74,6 +74,16 @@ export class GitHubSyncService {
       return;
     }
 
+    if (!config.org) {
+      log.info("GitHub sync disabled: no org configured (SOS_GITHUB_ORG or Settings → GitHub)");
+      await writeSyncLog(
+        "info",
+        "hot_sync",
+        "GitHub sync disabled: no org configured (set SOS_GITHUB_ORG or Settings → GitHub, then restart)",
+      );
+      return;
+    }
+
     if (!config.syncEnabled) {
       log.info("GitHub sync disabled via config");
       await writeSyncLog("info", "hot_sync", "GitHub sync disabled via config");

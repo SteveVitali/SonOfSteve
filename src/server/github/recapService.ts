@@ -12,7 +12,7 @@ import { getModelForRole } from "../../shared/modelConfig.js";
 import { resolveGitHubConfig } from "../githubSync/githubConfig.js";
 import { getOrgMembersCollection, getPrsCollection } from "../githubSync/githubRepo.js";
 import type { LLMProvider } from "../llm/llmProvider.js";
-import { parseTimeRange } from "./mongoQueries.js";
+import { GITHUB_ORG_NOT_CONFIGURED, parseTimeRange } from "./mongoQueries.js";
 
 const log = createLogger("server:github:recapService");
 
@@ -174,6 +174,7 @@ export async function executeRecapInline(
 ): Promise<string> {
   const config = await resolveGitHubConfig();
   const org = (params.org || config.org).toLowerCase();
+  if (!org) throw new Error(GITHUB_ORG_NOT_CONFIGURED);
   const since = parseTimeRange(params.time_range);
   const range = params.time_range || "7d";
 

@@ -1,6 +1,10 @@
 /**
  * GitHub Hub configuration resolution.
- * Precedence: MongoDB settings (UI) > env var > hardcoded default.
+ * Precedence: MongoDB settings (UI) > env var > default.
+ *
+ * There is no default org or team: background sync only runs once an org is
+ * configured (env `SOS_GITHUB_ORG` or the Settings → GitHub tab) and
+ * `SOS_GITHUB_TOKEN` is set.
  */
 
 import type { GitHubSettings } from "../../shared/githubTypes.js";
@@ -15,16 +19,19 @@ const CACHE_TTL_MS = 30_000;
 
 /** Build config from DB settings (nullable) merged over env vars over defaults. */
 function buildConfig(dbSettings: GitHubSettings | null): ResolvedGitHubConfig {
+  const org = dbSettings?.org || process.env.SOS_GITHUB_ORG || "";
+  const syncRequested = dbSettings?.sync_enabled ?? process.env.SOS_GITHUB_SYNC_ENABLED !== "false";
   return {
-    org: dbSettings?.org || process.env.SOS_GITHUB_ORG || "octo-org",
-    teamSlug: dbSettings?.team_slug || process.env.SOS_GITHUB_TEAM_SLUG || "my-team",
+    org,
+    teamSlug: dbSettings?.team_slug || process.env.SOS_GITHUB_TEAM_SLUG || "",
     username: dbSettings?.username || process.env.SOS_GITHUB_USERNAME || "",
     token: process.env.SOS_GITHUB_TOKEN || "",
     historyDays:
       dbSettings?.history_days || parseInt(process.env.SOS_GITHUB_HISTORY_DAYS || "365", 10),
     chunkDays: parseInt(process.env.SOS_GITHUB_CHUNK_DAYS || "28", 10),
     chunkEpoch: process.env.SOS_GITHUB_CHUNK_EPOCH || "2024-01-01",
-    syncEnabled: dbSettings?.sync_enabled ?? process.env.SOS_GITHUB_SYNC_ENABLED !== "false",
+    // Sync needs an org to target; without one it stays off regardless of the switch.
+    syncEnabled: syncRequested && org !== "",
     hotIntervalSeconds: parseInt(process.env.SOS_GITHUB_SYNC_HOT_INTERVAL || "900", 10),
     warmIntervalSeconds: parseInt(process.env.SOS_GITHUB_SYNC_WARM_INTERVAL || "3600", 10),
     defaultScope: dbSettings?.default_scope || "me",
