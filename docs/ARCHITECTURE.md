@@ -580,7 +580,6 @@ son-of-steve/
 │   │       └── ci/
 │   │           ├── ciProvider.ts       # CI provider interface
 │   │           ├── githubActions.ts    # GitHub Actions check polling
-│   │           └── jenkins.ts          # Jenkins stub (not yet implemented)
 │   │
 │   └── ui/                    # React + Vite SPA
 │       ├── vite.config.ts
