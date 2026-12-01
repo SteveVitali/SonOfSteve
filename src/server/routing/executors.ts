@@ -12,6 +12,7 @@ import { getModelForRole } from "../../shared/modelConfig.js";
 import type { ResearchConfig } from "../../shared/researchTypes.js";
 import type { GithubQueryType, JobDoc } from "../../shared/types.js";
 import { GITHUB_INSTANT_QUERIES, GITHUB_SUMMARY_QUERIES } from "../../shared/types.js";
+import { isTrustedContext, OWNER_ONLY_REPLY } from "../auth/chatAccess.js";
 import { storeGeneratedImage } from "../chat/imageStore.js";
 import { formatInstantQueryFromMongo } from "../github/mongoFormatting.js";
 import { executeInstantQueryFromMongo } from "../github/mongoQueries.js";
@@ -76,13 +77,27 @@ export function initImageGenProvider(provider: LLMProvider): void {
 
 // --- Shared helpers ---
 
-async function resolveTaskId(partial: string): Promise<string | null> {
-  const exact = await findJobByTaskId(partial);
+/** Shortest task-ID prefix accepted (task IDs are UUIDs). */
+export const MIN_TASK_ID_PREFIX = 6;
+
+/**
+ * Resolve a full or partial task ID. A prefix must be at least
+ * MIN_TASK_ID_PREFIX characters and match exactly one recent job, so a
+ * one-character guess can't select (and cancel or retry) an arbitrary job.
+ */
+export async function resolveTaskId(partial: string): Promise<string | null> {
+  const id = partial
+    .trim()
+    .replace(/[`…]/g, "")
+    .replace(/\.{3}$/, "");
+  if (!id) return null;
+  const exact = await findJobByTaskId(id);
   if (exact) return exact.task_id;
+  if (id.length < MIN_TASK_ID_PREFIX) return null;
   const { jobs } = await queryJobs({ limit: 50 });
   // biome-ignore lint/suspicious/noExplicitAny: dynamic config type
-  const match = jobs.find((j: any) => j.task_id.startsWith(partial));
-  return match?.task_id || null;
+  const matches = jobs.filter((j: any) => j.task_id.startsWith(id));
+  return matches.length === 1 ? matches[0].task_id : null;
 }
 
 function tplCtx(
@@ -162,7 +177,7 @@ async function executeCreateJob(
           test_level: args.test_level,
           reviewers: args.reviewers,
           attachments: ctx.attachments,
-          needs_plan: execDef.needs_plan,
+          needs_plan: execDef.needs_plan || ctx.untrustedThreadContext === true,
           custom_instructions: customInstr,
         })
       ).job;
@@ -181,7 +196,7 @@ async function executeCreateJob(
           test_level: args.test_level,
           reviewers: args.reviewers,
           attachments: ctx.attachments,
-          needs_plan: execDef.needs_plan,
+          needs_plan: execDef.needs_plan || ctx.untrustedThreadContext === true,
           custom_instructions: customInstr,
         })
       ).job;
@@ -1196,25 +1211,29 @@ const OWNER_ONLY_EXEC_TYPES = new Set([
   "job_action",
   "create_respond_job",
   "agent_task",
+  "leave_channel",
+  "generate_image",
+  "research",
   // Run configured commands / call external endpoints with server credentials.
   "shell",
   "webhook",
 ]);
 
+/**
+ * Backstop for execution types that must never run for untrusted users, even
+ * if an action marks itself `owner_only: false` (executeCommand checks the
+ * action-level flag first).
+ */
 function requireOwner(ctx: CommandContext, execDef: ExecutionDef): CommandResult | null {
   if (!OWNER_ONLY_EXEC_TYPES.has(execDef.type)) return null;
-  if (ctx.source === "web") return null; // web chat is always the owner
-  if (ctx.userId === ctx.ownerId) return null;
+  if (isTrustedContext(ctx)) return null;
   log.warn("Non-owner attempted job action", {
     userId: ctx.userId,
     ownerId: ctx.ownerId,
     source: ctx.source,
     execType: execDef.type,
   });
-  return {
-    reply: "⛔ Sorry, only the primary user can create or manage jobs.",
-    actionTaken: "owner_only: denied",
-  };
+  return { reply: OWNER_ONLY_REPLY, actionTaken: "owner_only: denied" };
 }
 
 // --- Main dispatch function ---

@@ -8,13 +8,22 @@ import { createDiscordMentionHandler } from "./eventHandlers.js";
 
 const log = createLogger("server:discord:gateway");
 
-export async function createDiscordClient(botToken: string): Promise<Client> {
+/**
+ * @param notifyUserId The only user the bot may ping (SOS_DISCORD_NOTIFY_USER).
+ *   Every other mention in bot output (including @everyone, @here and roles
+ *   echoed from user or LLM text) is rendered without notifying anyone.
+ */
+export async function createDiscordClient(
+  botToken: string,
+  notifyUserId?: string,
+): Promise<Client> {
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.MessageContent,
     ],
+    allowedMentions: { parse: [], users: notifyUserId ? [notifyUserId] : [], repliedUser: true },
   });
 
   await client.login(botToken);
@@ -39,7 +48,12 @@ export async function startDiscordBot(
     if (message.author.bot) return;
 
     // Only respond when mentioned
-    if (!message.mentions.has(config.discordBotUserId)) return;
+    // (an @everyone/@here or a role the bot has doesn't count as a mention)
+    if (
+      !message.mentions.has(config.discordBotUserId, { ignoreEveryone: true, ignoreRoles: true })
+    ) {
+      return;
+    }
 
     // Dedup: skip if we've already processed this message
     if (processedMessages.has(message.id)) {

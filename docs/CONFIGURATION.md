@@ -41,6 +41,19 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `WEB_BASIC_AUTH_PASS` | No | Optional basic auth for web UI |
 | `SOS_WORKER_PROCESSES` | No (default: 4) | Number of worker processes to auto-spawn on server startup |
 | `SOS_ENABLE_SHELL_ACTIONS` | No (default: `false`) | Allow routing actions with `execution.type: shell` to run. They are owner-only either way. See [ARCHITECTURE.md](./ARCHITECTURE.md#execution-types) |
+| `SOS_ALLOWED_USERS` | No | Comma-separated Slack/Discord user IDs trusted like the owner (see [Who can do what](#who-can-do-what-in-slack-and-discord)) |
+| `SOS_ALLOWED_CHANNELS` | No (all) | Comma-separated Slack/Discord channel IDs the bot answers in; mentions elsewhere are ignored |
+| `SOS_CHAT_RATE_LIMIT_PER_HOUR` | No (default: `30`) | Messages per user per hour (the owner is exempt; `0` disables) |
+
+### Who can do what in Slack and Discord
+
+Son of Steve has one owner (`SOS_SLACK_JOB_OWNER` / `SOS_DISCORD_JOB_OWNER`). Trusted users are the owner plus `SOS_ALLOWED_USERS`.
+
+- **Trusted users** can use every action: create, cancel and retry jobs, query jobs and GitHub, search the knowledge base, generate images, and so on.
+- **Everyone else** can only chat: by default every action except plain `reply` actions (`chat`, `no_op`) is owner-only, and owner-only actions aren't even offered to the model for their messages. Their routing prompt gets no jobs, knowledge-base or memory context, they're rate-limited, and their files aren't downloaded. A routing action can opt out with `owner_only: false` (also a checkbox in the routing editor).
+- **Memory** records only the owner's own messages, so nobody else can plant "facts" in the owner's memory.
+- **Thread context** from untrusted people is labeled as information, not instructions, both for routing and in the coding agent's prompt. A job created from a thread with untrusted messages always goes through plan confirmation, so the owner sees the plan before any code runs.
+- The bot never pings `@channel`/`@here`/`@everyone` or groups, and on Discord an `@everyone` or role mention doesn't count as mentioning the bot.
 
 ## GitHub Hub (Sync Engine)
 
