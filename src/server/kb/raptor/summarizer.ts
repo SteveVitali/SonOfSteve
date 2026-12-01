@@ -73,10 +73,8 @@ export async function summarizeCluster(
       chunks: chunks.length,
       error: (err as Error).message,
     });
-    // Fallback: concatenate first few chunks
-    return chunks
-      .slice(0, 3)
-      .map((c) => c.content.slice(0, 200))
-      .join("\n\n");
+    // Fail the build: storing raw chunk excerpts as "summaries" silently
+    // degraded retrieval, and the build still reported success.
+    throw new Error(`RAPTOR summarization failed: ${(err as Error).message}`);
   }
 }

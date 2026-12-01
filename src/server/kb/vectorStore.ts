@@ -293,6 +293,16 @@ export interface ChunkRecord {
 /**
  * List chunks for a specific document with pagination.
  */
+/** Delete every RAPTOR summary node (level > 0) from a KB table. */
+export async function deleteKBSummaries(kbId: string): Promise<void> {
+  const conn = getDb();
+  const name = tableName(kbId);
+  const existing = await conn.tableNames();
+  if (!existing.includes(name)) return;
+  const table = await conn.openTable(name);
+  await table.delete("level > 0");
+}
+
 /**
  * All records at one tree level (0 = chunks, 1+ = RAPTOR summaries), with
  * their stored vectors. A filtered scan, not a vector search: a zero query
