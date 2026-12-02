@@ -1,0 +1,6 @@
+# Only what Dockerfile.worker copies. Never .env, the registry or local notes.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
