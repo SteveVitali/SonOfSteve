@@ -370,7 +370,8 @@ export function mainModelProblems(
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   return (["routing", "titleGeneration"] as const).flatMap((role) => {
-    const model = models[role];
+    const value: unknown = models[role]; // may come straight from a request body
+    const model = typeof value === "string" ? value.trim() : "";
     const problem = model ? modelIdProblem(model, provider, env) : null;
     return problem ? [`${role}: ${problem}`] : [];
   });

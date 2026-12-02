@@ -203,6 +203,12 @@ describe("modelIdProblem", () => {
     expect(modelIdProblem("claude-sonnet-5.5", "anthropic", proxy)).toBeNull();
   });
 
+  it("ignores blank and non-string values and surrounding spaces", () => {
+    const models = { routing: " claude-sonnet-5-5 ", titleGeneration: 5 as unknown as string };
+    expect(mainModelProblems(models, "anthropic", {})).toEqual([]);
+    expect(mainModelProblems({ routing: "  " }, "anthropic", {})).toEqual([]);
+  });
+
   it("checks only the roles that run on the main provider", () => {
     const models = { routing: "claude-haiku-5.5", research: "gpt-4.1-mini" };
     expect(mainModelProblems(models, "anthropic", {})).toEqual([
