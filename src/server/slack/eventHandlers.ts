@@ -180,6 +180,7 @@ export function createAppMentionHandler(config: ServerConfig, slackPoster?: Slac
     const ctx = {
       userId: event.user,
       ownerId: owner,
+      jobOwner: config.jobOwner,
       trusted,
       source: "slack" as const,
       eventId,

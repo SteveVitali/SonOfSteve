@@ -1,4 +1,5 @@
 import { createLogger } from "../shared/logger.js";
+import { resolveDiscordOwner, resolveJobOwner, resolveSlackOwner } from "../shared/owner.js";
 
 const log = createLogger("server:config");
 
@@ -81,16 +82,14 @@ export function loadServerConfig() {
     slackAppToken: process.env.SLACK_APP_TOKEN || "",
     slackBotToken: process.env.SLACK_BOT_TOKEN || "",
     slackBotUserId: process.env.SLACK_BOT_USER_ID || "",
-    slackJobOwner: process.env.SOS_SLACK_JOB_OWNER || process.env.SOS_REQUESTED_BY_SLACK_USER || "",
+    /** Queue key for every job; workers poll for the same value. */
+    jobOwner: resolveJobOwner(),
+    slackJobOwner: resolveSlackOwner(),
     slackNotifyUser: process.env.SOS_SLACK_NOTIFY_USER || "",
     discordBotToken: process.env.DISCORD_BOT_TOKEN || "",
     discordBotUserId: process.env.DISCORD_BOT_USER_ID || "",
-    discordJobOwner: process.env.SOS_DISCORD_JOB_OWNER || "",
+    discordJobOwner: resolveDiscordOwner(),
     discordNotifyUser: process.env.SOS_DISCORD_NOTIFY_USER || "",
-    jobDefaultLeaseSeconds: optionalInt("JOB_DEFAULT_LEASE_SECONDS", 120),
-    jobHeartbeatSeconds: optionalInt("JOB_HEARTBEAT_SECONDS", 15),
-    jobMaxRuntimeMinutes: optionalInt("JOB_MAX_RUNTIME_MINUTES", 60),
-    jobMaxCiFixAttempts: optionalInt("JOB_MAX_CI_FIX_ATTEMPTS", 2),
     webBasicAuthUser,
     webBasicAuthPass,
     llmProvider: resolveLlmProvider(),

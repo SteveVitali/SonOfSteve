@@ -120,6 +120,11 @@ function tplCtx(
   };
 }
 
+/** Every job goes in the owner's queue; who asked is recorded separately. */
+function jobOwnerOf(ctx: CommandContext): string {
+  return ctx.jobOwner || ctx.ownerId;
+}
+
 /** Copy only the named server env vars (for executions that allowlist them). */
 function pickEnv(names: readonly string[] | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -167,7 +172,7 @@ async function executeCreateJob(
       job = (
         await createJobFromSlack({
           event_id: ctx.eventId,
-          requested_by: ctx.userId,
+          requested_by: jobOwnerOf(ctx),
           slack_requester: ctx.userId,
           task_text: args.task_text || "(no task description)",
           channel_id: ctx.slack.channelId,
@@ -185,7 +190,7 @@ async function executeCreateJob(
       job = (
         await createJobFromDiscord({
           event_id: ctx.eventId,
-          requested_by: ctx.userId,
+          requested_by: jobOwnerOf(ctx),
           discord_requester: ctx.userId,
           task_text: args.task_text || "(no task description)",
           channel_id: ctx.discord.channelId,
@@ -202,7 +207,7 @@ async function executeCreateJob(
       ).job;
     } else {
       job = await createJobFromWeb({
-        requested_by: ctx.ownerId,
+        requested_by: jobOwnerOf(ctx),
         task_text: args.task_text || "(no task description)",
         repo_hint: args.repo_hint,
         test_level: args.test_level,
@@ -503,7 +508,7 @@ async function executeCreateRespondJob(
           }
         : undefined;
     const job = await createRespondToCommentsJob(
-      { requested_by: ctx.ownerId, pr_url: prUrl, parent_task_id: parentTaskId },
+      { requested_by: jobOwnerOf(ctx), pr_url: prUrl, parent_task_id: parentTaskId },
       ctx.source,
       slackThread,
       discordThread,
@@ -855,7 +860,7 @@ async function executeAgentTask(
       job = (
         await createJobFromSlack({
           event_id: ctx.eventId,
-          requested_by: ctx.userId,
+          requested_by: jobOwnerOf(ctx),
           slack_requester: ctx.userId,
           task_text: taskText,
           channel_id: ctx.slack.channelId,
@@ -873,7 +878,7 @@ async function executeAgentTask(
       job = (
         await createJobFromDiscord({
           event_id: ctx.eventId,
-          requested_by: ctx.userId,
+          requested_by: jobOwnerOf(ctx),
           discord_requester: ctx.userId,
           task_text: taskText,
           channel_id: ctx.discord.channelId,
@@ -890,7 +895,7 @@ async function executeAgentTask(
       ).job;
     } else {
       job = await createJobFromWeb({
-        requested_by: ctx.ownerId,
+        requested_by: jobOwnerOf(ctx),
         task_text: taskText,
         repo_hint: repoHint,
         // biome-ignore lint/suspicious/noExplicitAny: dynamic config type

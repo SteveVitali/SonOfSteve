@@ -16,7 +16,7 @@ function makeJob(overrides: Partial<JobDoc> = {}): JobDoc {
   return {
     task_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
     source: { type: "slack_app_mention" },
-    requested_by: "U_OWNER",
+    requested_by: "U0OWNER00",
     status: "QUEUED",
     created_at: new Date(),
     updated_at: new Date(),
@@ -28,16 +28,22 @@ function makeJob(overrides: Partial<JobDoc> = {}): JobDoc {
 
 describe("fmtQueued", () => {
   it("includes task_id and slack_requester mention", () => {
-    const job = makeJob({ slack_requester: "U123" });
+    const job = makeJob({ slack_requester: "U0123ABCD" });
     const result = fmtQueued(job);
     expect(result).toContain("Queued");
     expect(result).toContain("task_id=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-    expect(result).toContain("<@U123>");
+    expect(result).toContain("<@U0123ABCD>");
   });
 
   it("falls back to requested_by when slack_requester is absent", () => {
     const job = makeJob({ slack_requester: undefined });
-    expect(fmtQueued(job)).toContain("<@U_OWNER>");
+    expect(fmtQueued(job)).toContain("<@U0OWNER00>");
+  });
+
+  it("shows a plain owner name without a mention (web-only setups)", () => {
+    const text = fmtQueued(makeJob({ requested_by: "owner", slack_requester: undefined }));
+    expect(text).toContain("user: owner)");
+    expect(text).not.toContain("<@");
   });
 
   it("includes parent_task_id when present", () => {

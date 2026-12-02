@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { loadMemoryConfig } from "./memoryConfig.js";
 import { sanitizeMemoryConfigUpdates } from "./memoryConfigStore.js";
-import { ownerIds, primaryOwnerId, resolveRequestedOwner, WEB_ONLY_OWNER } from "./memoryOwner.js";
+import {
+  memoryOwnerForJob,
+  ownerIds,
+  primaryOwnerId,
+  resolveRequestedOwner,
+  WEB_ONLY_OWNER,
+} from "./memoryOwner.js";
 
 describe("memory owner", () => {
   const both = { slackJobOwner: "U1", discordJobOwner: "D1" };
@@ -19,6 +25,22 @@ describe("memory owner", () => {
     expect(resolveRequestedOwner("D1", both)).toBe("D1");
     expect(resolveRequestedOwner("global", both)).toBeNull();
     expect(resolveRequestedOwner(["U1"], both)).toBeNull();
+  });
+});
+
+describe("memoryOwnerForJob", () => {
+  const config = { slackJobOwner: "U1", discordJobOwner: "D1", jobOwner: "me" };
+
+  it("maps the queue's ID to the ID memories are stored under", () => {
+    expect(memoryOwnerForJob("me", config)).toBe("U1");
+    expect(
+      memoryOwnerForJob("owner", { slackJobOwner: "", discordJobOwner: "", jobOwner: "owner" }),
+    ).toBe(WEB_ONLY_OWNER);
+  });
+
+  it("keeps a chat requester's own ID, so allowed users don't read the owner's memory", () => {
+    expect(memoryOwnerForJob("D1", config)).toBe("D1");
+    expect(memoryOwnerForJob("UALLOWED", config)).toBe("UALLOWED");
   });
 });
 

@@ -24,7 +24,7 @@ export function CreateJobForm() {
     setError("");
     try {
       if (!jobOwner) {
-        setError("Job owner not configured (SOS_SLACK_JOB_OWNER / SOS_REQUESTED_BY_SLACK_USER)");
+        setError("Still loading the job owner from the server. Try again in a moment.");
         setSubmitting(false);
         return;
       }
@@ -119,7 +119,7 @@ export function CreateJobForm() {
               style={{ ...css.input, opacity: 0.7 }}
               value={jobOwner || "(loading...)"}
               readOnly
-              title="Set via SOS_SLACK_JOB_OWNER or SOS_REQUESTED_BY_SLACK_USER env var"
+              title="The queue your workers poll. Set with SOS_OWNER_ID."
             />
           </div>
 

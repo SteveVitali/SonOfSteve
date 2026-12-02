@@ -36,7 +36,7 @@ export function createRouter(
   router.use(
     "/api/worker/context",
     internalAuth(config.internalApiToken),
-    createContextWorkerRoutes(),
+    createContextWorkerRoutes(config),
   );
 
   // Image serving: no token, because <img> tags (and Slack/Discord unfurls)
