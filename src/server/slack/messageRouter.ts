@@ -81,6 +81,10 @@ export function buildRoutingMessages(
       messages.push({ role: "user", content: `[${msg.user}]: ${msg.text}` });
     }
   }
+  // Anthropic rejects a list that doesn't start with a user message.
+  if (messages[0]?.role === "assistant") {
+    messages.unshift({ role: "user", content: "(Earlier messages in this thread aren't shown.)" });
+  }
   return messages;
 }
 

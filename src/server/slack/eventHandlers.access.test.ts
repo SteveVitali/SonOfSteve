@@ -78,3 +78,23 @@ describe("Slack mention access control", () => {
     expect(routeMessage).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Slack mention in a thread", () => {
+  afterEach(() => _setChatAccess());
+
+  it("gives the router the thread ending with the mention itself", async () => {
+    _setChatAccess(loadChatAccess({}));
+    routeMessage.mockReset().mockResolvedValue({ command: "chat", args: {}, reply: "hi" });
+    executeCommand.mockReset().mockResolvedValue({ reply: "hi", actionTaken: "chat" });
+    const fetchThread = vi.fn().mockResolvedValue([
+      { user: "U_OWNER", text: "fix the bug", ts: "1.0", files: [] },
+      { user: "UBOT", text: "Queued", ts: "2.0", files: [] },
+    ]);
+    const event = { ...mention("U_OWNER"), ts: "3.0", thread_ts: "1.0" };
+    await createAppMentionHandler(config, { fetchThread } as never)(event as never, "e7");
+
+    const thread = routeMessage.mock.calls[0][2] as { text: string; isBot: boolean }[];
+    expect(thread).toHaveLength(3);
+    expect(thread.at(-1)).toMatchObject({ text: "do the thing", isBot: false });
+  });
+});

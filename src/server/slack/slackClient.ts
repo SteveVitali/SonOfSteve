@@ -12,6 +12,7 @@ import {
   fmtPlan,
   fmtQueued,
 } from "./formatting.js";
+import { firstAndNewest } from "./threadWindow.js";
 
 const log = createLogger("server:slack");
 
@@ -83,6 +84,9 @@ export function splitForSlack(text: string): string[] {
 
   return chunks;
 }
+
+/** 200 messages each. Longer threads are read only this far. */
+const MAX_THREAD_PAGES = 10;
 
 export function createSlackPoster(botToken: string, notifyUserId?: string): SlackPoster {
   const client = new WebClient(botToken);
@@ -157,13 +161,23 @@ export function createSlackPoster(botToken: string, notifyUserId?: string): Slac
       limit = 20,
     ): Promise<SlackThreadMessage[]> {
       try {
-        const result = await client.conversations.replies({
-          channel: channelId,
-          ts: threadTs,
-          limit,
-        });
+        // Slack returns the oldest messages first, so page to the end.
         // biome-ignore lint/suspicious/noExplicitAny: Slack API type
-        return (result.messages || []).map((m: any) => ({
+        const all: any[] = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < MAX_THREAD_PAGES; page++) {
+          const result = await client.conversations.replies({
+            channel: channelId,
+            ts: threadTs,
+            limit: 200,
+            cursor,
+          });
+          all.push(...(result.messages || []));
+          cursor = result.response_metadata?.next_cursor || undefined;
+          if (!cursor) break;
+        }
+        if (cursor) log.warn("Thread is too long; its newest messages were not read");
+        return firstAndNewest(all, limit).map((m) => ({
           user: m.user,
           text: m.text?.slice(0, 2000) || "",
           ts: m.ts,

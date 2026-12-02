@@ -7,6 +7,7 @@ import { executeCommand } from "./commandExecutor.js";
 import type { ThreadMessage } from "./messageRouter.js";
 import { formatRoutingError, routeMessage } from "./messageRouter.js";
 import type { SlackFileInfo, SlackPoster, SlackThreadMessage } from "./slackClient.js";
+import { threadUpTo } from "./threadWindow.js";
 
 export interface MentionHandlerResult {
   reply: string;
@@ -172,7 +173,14 @@ export function createAppMentionHandler(config: ServerConfig, slackPoster?: Slac
         config.slackBotUserId,
         config.maxThreadMessages,
       );
-      if (messages.length > 0) threadMessages = messages;
+      if (messages.length > 0) {
+        threadMessages = threadUpTo(messages, {
+          user: event.user,
+          text: cleanText,
+          ts: event.ts,
+          isBot: false,
+        });
+      }
 
       // Download files from thread, newest-first, up to budget (only for
       // trusted senders: nobody else can create the jobs they're for)
