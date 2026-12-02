@@ -35,6 +35,28 @@ describe("renderMarkdown", () => {
     expect(toHtml("`code`")).toContain("<code>code</code>");
   });
 
+  // --- Fenced code ---
+
+  it("keeps fenced code exactly as written", () => {
+    const html = toHtml(
+      "Try:\n```ts\n# not a heading\n  if (a < b) _x_ = **y**;\n\n- z\n```\nDone.",
+    );
+    expect(html).toContain(
+      "<pre><code># not a heading\n  if (a &lt; b) _x_ = **y**;\n\n- z</code></pre>",
+    );
+    expect(html).toContain("Try:");
+    expect(html).toContain("Done.");
+    expect(html).not.toContain("```");
+  });
+
+  it("treats an unclosed fence as code to the end", () => {
+    expect(toHtml("```\na\nb")).toContain("<pre><code>a\nb</code></pre>");
+  });
+
+  it("closes a fence only with a fence at least as long", () => {
+    expect(toHtml("````\n```\n````\nafter")).toContain("<pre><code>```</code></pre>");
+  });
+
   // --- Block-level ---
 
   it("renders horizontal rules", () => {
