@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type Request, type Response, Router } from "express";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { getCapabilities } from "../../shared/capabilities.js";
 import { createLogger } from "../../shared/logger.js";
 import {
   getModelConfigPath,
@@ -345,6 +346,11 @@ export function createWebRoutes(config: ServerConfig): Router {
       log.error("Batch PR stats error", { error: (err as Error).message });
       res.status(500).json({ error: "Internal error" });
     }
+  });
+
+  // GET /api/web/capabilities — which optional modules have the keys they need
+  router.get("/capabilities", (_req: Request, res: Response) => {
+    res.json({ capabilities: getCapabilities() });
   });
 
   // GET /api/web/identity — canonical job owner ID from server config

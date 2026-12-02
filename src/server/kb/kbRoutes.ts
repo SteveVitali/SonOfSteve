@@ -7,6 +7,7 @@ import { type Request, type Response, Router } from "express";
 import type { KBScope } from "../../shared/kbTypes.js";
 import { createLogger } from "../../shared/logger.js";
 import type { ResearchStrategy } from "../../shared/researchTypes.js";
+import { kbCapability, requireCapability } from "../api/requireCapability.js";
 import {
   addToFTSIndex,
   countFTSRows,
@@ -59,6 +60,7 @@ export interface KBWebRoutesOptions {
  */
 export function createKBWebRoutes(options: KBWebRoutesOptions = {}): Router {
   const router = Router();
+  router.use(requireCapability(kbCapability));
 
   // Uploads stream to disk under size/count limits (SOS_KB_MAX_UPLOAD_MB,
   // SOS_KB_MAX_FILES_PER_UPLOAD) instead of being buffered in memory.
@@ -686,6 +688,7 @@ export function createKBWebRoutes(options: KBWebRoutesOptions = {}): Router {
  */
 export function createKBWorkerRoutes(): Router {
   const router = Router();
+  router.use(requireCapability(kbCapability));
 
   // POST /api/worker/kb/search — search KBs by scope (backward compat)
   router.post("/search", async (req: Request, res: Response) => {

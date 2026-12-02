@@ -4,6 +4,7 @@ import { css } from "../../styles/theme.js";
 import { ResearchHistory } from "../kb/ResearchHistory.js";
 import { ResearchPlayground } from "../kb/ResearchPlayground.js";
 import { StrategyComparison } from "../kb/StrategyComparison.js";
+import { CapabilityNotice } from "../shared/CapabilityNotice.js";
 import { PageHeader } from "../shared/PageHeader.js";
 
 const STRATEGY_OPTIONS: Array<{ value: ResearchStrategy | ""; label: string; desc: string }> = [
@@ -103,6 +104,7 @@ export function ResearchPage() {
 
   return (
     <div>
+      <CapabilityNotice name="research" />
       <PageHeader title="Research" />
 
       {/* Global Config Controls */}

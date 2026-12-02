@@ -200,6 +200,14 @@ export async function createAddReviewCommentsJob(data: {
   return request("POST", "/jobs/add-review-comments", data);
 }
 
+export type CapabilityName = "knowledge" | "research" | "memory" | "images";
+
+export async function getCapabilities(): Promise<{
+  capabilities: Record<CapabilityName, { enabled: boolean; reason?: string }>;
+}> {
+  return request("GET", "/capabilities");
+}
+
 export async function getIdentity(): Promise<{ jobOwner: string }> {
   return request("GET", "/identity");
 }

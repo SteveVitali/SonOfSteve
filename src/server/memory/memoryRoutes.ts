@@ -11,6 +11,7 @@ import type {
   MemorySearchRequest,
   MemoryType,
 } from "../../shared/memoryTypes.js";
+import { memoryCapability, requireCapability } from "../api/requireCapability.js";
 import type { ServerConfig } from "../config.js";
 import { getEmbeddingProvider } from "../kb/embeddings.js";
 import { countEpisodes, findEpisode, listEpisodes } from "./episodeRepo.js";
@@ -42,6 +43,7 @@ function pstr(v: unknown): string {
  */
 export function createMemoryRoutes(serverConfig: ServerConfig): Router {
   const router = Router();
+  router.use(requireCapability(memoryCapability));
   const owners = ownerIds(serverConfig);
   const isOwners = (owner: string) => owners.includes(owner);
 
