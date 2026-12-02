@@ -42,7 +42,6 @@ export interface JobActionExecution {
   method: "cancel" | "retry" | "confirm" | "promote";
   require_status?: string;
   require_pr?: boolean;
-  extra_args?: string[];
   reply_success?: string;
   reply_not_found?: string;
   reply_wrong_status?: string;

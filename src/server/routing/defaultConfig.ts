@@ -142,7 +142,6 @@ actions:
       type: job_action
       method: confirm
       require_status: PENDING_CONFIRMATION
-      extra_args: [revised_task_text]
       reply_success: "✅ Plan confirmed — executing \`{{task_id:0:8}}…\`"
       reply_not_found: "❓ Couldn't find a job matching \`{{args.task_id}}\`."
       reply_wrong_status: "⚠️ \`{{task_id:0:8}}…\` isn't awaiting confirmation (status: {{status}})."
@@ -221,7 +220,6 @@ actions:
       method: promote
       require_status: WAITING_FOR_APPROVAL
       require_pr: true
-      extra_args: [reviewers]
       reply_success: "✅ PR promoted to ready-for-review: {{pr_url}}"
       reply_not_found: "❓ Couldn't find a job matching \`{{args.task_id}}\`."
       reply_wrong_status: "⚠️ \`{{task_id:0:8}}…\` isn't waiting for approval (status: {{status}})."

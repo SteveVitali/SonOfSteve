@@ -26,37 +26,6 @@ interface SlackMentionEvent {
   files?: Array<{ id: string; name: string; mimetype: string; size: number; url_private: string }>;
 }
 
-export function parseModifiers(text: string): {
-  repo_hint?: string;
-  test_level?: "fast" | "full" | "none";
-  ci_fix_enabled?: boolean;
-  reviewers?: string[];
-} {
-  // biome-ignore lint/suspicious/noExplicitAny: Slack API type
-  const result: any = {};
-
-  const repoMatch = text.match(/\brepo=(\S+)/i);
-  if (repoMatch) result.repo_hint = repoMatch[1];
-
-  const testsMatch = text.match(/\btests=(fast|full|none)\b/i);
-  if (testsMatch) result.test_level = testsMatch[1].toLowerCase();
-
-  const ciFixMatch = text.match(/\bci_fix=(on|off)\b/i);
-  if (ciFixMatch) result.ci_fix_enabled = ciFixMatch[1].toLowerCase() === "on";
-
-  const reviewMatch = text.match(/\breview=(\S+)/i);
-  if (reviewMatch) {
-    result.reviewers = reviewMatch[1]
-      .split(",")
-      .map((r: string) => r.trim().replace(/^@/, ""))
-      .filter(Boolean);
-  }
-
-  return result;
-}
-
-const _IMAGE_MIMETYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-
 async function fetchThreadContext(
   slackPoster: SlackPoster | undefined,
   channelId: string,
