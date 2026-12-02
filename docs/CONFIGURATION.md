@@ -19,6 +19,7 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SOS_LLM_MODEL` | No (default: `claude-sonnet-5-5`) | Model for routing and chat replies |
 | `SOS_LLM_API_KEY` | No | API key for the LLM provider. Falls back to `ANTHROPIC_API_KEY` if not set. |
 | `SOS_LLM_BASE_URL` | Only for `openai_compatible` | Base URL for OpenAI-compatible endpoint (e.g., LiteLLM proxy) |
+| `ANTHROPIC_BASE_URL` | No | Read by the Anthropic SDK: sends Anthropic requests through a proxy. Model IDs aren't checked when it's set, because proxies use their own names |
 | `SOS_OWNER_ID` | No (default: `owner`) | The queue every job goes in and your workers poll. Set it to your Slack or Discord user ID, or leave it unset for web-only use. `SOS_REQUESTED_BY_SLACK_USER` is a deprecated alias |
 | `SOS_SLACK_JOB_OWNER` | No (default: `SOS_OWNER_ID`) | The Slack user ID trusted as the owner. Only needed if it differs from `SOS_OWNER_ID` |
 | `SOS_MAX_THREAD_MESSAGES` | No (default: 20) | Max Slack thread messages to fetch for context when @-mentioned in a thread |
@@ -278,6 +279,7 @@ docker compose --profile worker logs -f worker
 - The container gets the Anthropic key, the GitHub token and the internal API token. Slack, Discord and MongoDB settings stay out of it. To pass more, such as a variable an MCP server needs, add it to `environment` in `docker-compose.yml`.
 - `git@github.com:` URLs in `repo-registry.yaml` are cloned over HTTPS with `GH_TOKEN`. Use a fine-grained token limited to the repos you registered.
 - Clones live in the `workspace` volume. Commits use `SOS_GIT_NAME` and `SOS_GIT_EMAIL`.
+- The container reaches the server at `http://host.docker.internal:` + `SOS_SERVER_PORT`. Set `SOS_WORKER_API_BASE_URL` if it's elsewhere.
 - On Linux the container can't reach a server bound to `127.0.0.1`. Set `SOS_SERVER_HOST` to the Docker bridge address (usually `172.17.0.1`).
 - The image is large (about 3 GB) and has Node.js and Git only. If your repos need other tools for their tests, add them to `Dockerfile.worker`.
 
