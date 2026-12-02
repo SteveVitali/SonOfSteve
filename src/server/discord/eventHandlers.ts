@@ -201,7 +201,7 @@ export function createDiscordMentionHandler(config: DiscordConfig, discordPoster
       if (messages.length > 0) {
         threadMessages = threadUpTo(messages, {
           user: event.userId,
-          text: cleanText,
+          text: cleanText || event.text, // a bare mention still needs some text
           ts: event.messageId,
           isBot: false,
         });
