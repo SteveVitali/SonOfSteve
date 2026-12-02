@@ -8,26 +8,29 @@
 4. Click **"Reset Token"** → copy the token. This is your `DISCORD_BOT_TOKEN`.
 5. Copy the **Application ID** from the **"General Information"** page → this is your `DISCORD_BOT_USER_ID`.
 
-## Enable Privileged Intents
+## Enable the Message Content Intent
 
-On the **Bot** page, scroll to **"Privileged Gateway Intents"** and enable all three:
+On the **Bot** page, under **Privileged Gateway Intents**, turn on **Message Content Intent** and save. Without it the bot can't connect.
 
-- ✅ **Presence Intent**
-- ✅ **Server Members Intent**
-- ✅ **Message Content Intent** ← **critical** — without this the bot cannot read message text
-
-Click **"Save Changes"**.
+Leave **Presence** and **Server Members** off: the bot doesn't use them. (It also uses the `Guilds` and `Guild Messages` intents, which aren't privileged and need no switch.)
 
 ## Invite the Bot to Your Server
 
-1. Go to **"OAuth2" → "URL Generator"** in the left sidebar.
-2. Under **Scopes**, select `bot`.
-3. Under **Bot Permissions**, select:
-   - `Send Messages`
-   - `Read Message History`
-   - `Attach Files`
-   - `Use External Emojis` (optional)
-4. Copy the generated URL, open it in your browser, and select the Discord server to add the bot to.
+Open this URL with your application ID filled in, and pick the server:
+
+```
+https://discord.com/oauth2/authorize?client_id=YOUR_APPLICATION_ID&scope=bot&permissions=274878008320
+```
+
+It asks for these permissions:
+
+| Permission | Why |
+|---|---|
+| View Channels | See the channels it's mentioned in |
+| Send Messages | Reply, and post job updates |
+| Send Messages in Threads | The same inside threads |
+| Read Message History | Read the thread it was mentioned in |
+| Attach Files | Post generated images |
 
 ## Configure Environment
 

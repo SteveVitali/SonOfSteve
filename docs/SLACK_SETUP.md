@@ -2,26 +2,19 @@
 
 ## Create the Slack App
 
-1. Go to [api.slack.com/apps](https://api.slack.com/apps) and create a new app.
-2. Under **Socket Mode**, enable it. Generate an **App-Level Token** with `connections:write` scope → this is your `SLACK_APP_TOKEN` (`xapp-...`).
-3. Under **Event Subscriptions**:
-   - **Toggle "Enable Events" to ON** (this is off by default and easy to miss!)
-   - Under "Subscribe to bot events", click "Add Bot User Event" and add `app_mention`
-   - Save changes
-   - **Security note**: Only subscribe to `app_mention`. Do **not** add `message.channels` or `message.groups` — the bot should only receive messages where it is explicitly @-mentioned. Thread context is fetched via API call when needed, not via event subscriptions.
-4. Under **OAuth & Permissions**, add these Bot Token Scopes:
-   - `app_mentions:read` — receive @-mentions
-   - `chat:write` — post replies
-   - `channels:history` — fetch thread messages in public channels (used when @-mentioned in a thread to read prior context)
-   - `groups:history` — fetch thread messages in private channels
-   - `files:read` — **(required for attachments)** download files attached to Slack messages (screenshots, logs, etc.)
-   - `users:read` — **(recommended)** resolve Slack user IDs to display names in the UI
-5. Install the app to your workspace. Copy the **Bot User OAuth Token** → `SLACK_BOT_TOKEN` (`xoxb-...`).
-6. Find the bot's user ID (choose one method):
-   - **Via API** (easiest): `curl -s -H "Authorization: Bearer xoxb-YOUR-TOKEN" https://slack.com/api/auth.test | jq .user_id`
-   - **Via Slack UI**: Click on your bot in a channel → "View app details" → copy the member ID
-   - This is your `SLACK_BOT_USER_ID` (`U...`).
-7. **Invite the bot** to any channels where you want to @-mention it.
+1. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App** → **From a manifest**, pick your workspace, and paste [`slack-app-manifest.yaml`](slack-app-manifest.yaml). It turns on Socket Mode, subscribes to `app_mention`, and lists each bot scope with why it's needed.
+2. **Basic Information → App-Level Tokens:** generate a token with the `connections:write` scope → `SLACK_APP_TOKEN` (`xapp-...`). A manifest can't create this one.
+3. **Install App:** install it to your workspace and copy the **Bot User OAuth Token** → `SLACK_BOT_TOKEN` (`xoxb-...`).
+4. Find the bot's user ID → `SLACK_BOT_USER_ID` (`U...`):
+   ```bash
+   curl -s -H "Authorization: Bearer $SLACK_BOT_TOKEN" https://slack.com/api/auth.test | jq -r .user_id
+   ```
+   Or click the bot in a channel → "View app details" → copy the member ID.
+5. **Invite the bot** to the channels where you want to @-mention it.
+
+**Keep `app_mention` as the only event.** Don't add `message.channels` or `message.groups`: the bot should only receive messages that mention it. It reads thread history through the API when it's mentioned, not through events.
+
+**Updating an existing app:** paste the manifest under **App Manifest**, then reinstall the app so the new scopes take effect.
 
 ## Finding Your Slack User ID
 
@@ -89,4 +82,4 @@ SOS_MAX_THREAD_MESSAGES=20        # max thread messages to fetch for context
 SOS_MAX_ATTACHMENT_SIZE_MB=10     # max total file size per job (newest files preferred)
 ```
 
-> **Note:** File downloads require the `files:read` OAuth scope on your Slack bot. See step 4 above.
+> **Note:** File downloads need the `files:read` scope, which the manifest includes.
