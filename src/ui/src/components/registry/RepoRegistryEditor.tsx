@@ -150,7 +150,7 @@ export function RepoRegistryEditor() {
           Unsaved changes — click Save to write to disk.
         </div>
       )}
-      {repoIds.length === 0 ? (
+      {!registry || repoIds.length === 0 ? (
         <div style={{ color: "var(--fg2)", padding: 20 }}>
           No repos configured. Click "+ Add Repo" to get started.
         </div>
@@ -159,7 +159,7 @@ export function RepoRegistryEditor() {
           <RepoCard
             key={id}
             id={id}
-            repo={registry?.repos[id]}
+            repo={registry.repos[id]}
             slots={worktrees[id] || []}
             expanded={expandedId === id}
             onToggle={() => setExpandedId(expandedId === id ? null : id)}
