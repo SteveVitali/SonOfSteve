@@ -14,7 +14,13 @@ import {
 import { getSlackNameCache, useSlackNames } from "../../hooks/useSlackNames.js";
 import { useAppData } from "../../stores/AppDataContext.js";
 import { css } from "../../styles/theme.js";
-import { formatPrUrl, formatUser, relativeTime, shortId } from "../../utils/format.js";
+import {
+  formatPrUrl,
+  formatUser,
+  jobRequester,
+  relativeTime,
+  shortId,
+} from "../../utils/format.js";
 import { JobTypeBadge, StatusBadge } from "../shared/Badge.js";
 import { LogTerminal } from "../workers/LogTerminal.js";
 import { EventsTimeline } from "./EventsTimeline.js";
@@ -30,7 +36,7 @@ export function JobDetail() {
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
 
-  useSlackNames(job ? [job.requested_by] : []);
+  useSlackNames(job ? [jobRequester(job)] : []);
 
   const load = useCallback(async () => {
     if (!taskId) return;
@@ -119,8 +125,8 @@ export function JobDetail() {
             </div>
             <div style={css.row}>
               <StatusBadge status={job.status} />
-              <span style={{ color: "var(--fg2)", fontSize: 13 }} title={job.requested_by}>
-                by {formatUser(job.requested_by, cache)} · {relativeTime(job.created_at)}
+              <span style={{ color: "var(--fg2)", fontSize: 13 }} title={jobRequester(job)}>
+                by {formatUser(jobRequester(job), cache)} · {relativeTime(job.created_at)}
               </span>
               <JobTypeBadge jobType={job.job_type} />
               {job.parent_task_id && (
