@@ -1,0 +1,34 @@
+# Slack app manifest. At https://api.slack.com/apps choose
+# "Create New App" → "From a manifest" and paste this file.
+display_information:
+  name: Son of Steve
+  description: Turns @-mentions into coding jobs and pull requests
+features:
+  bot_user:
+    display_name: Son of Steve
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read # receive @-mentions
+      - chat:write # reply, and post job updates
+      - channels:history # read the thread it was mentioned in (public channels)
+      - groups:history # the same in private channels
+      - files:read # download files attached to the thread
+      - files:write # post generated images
+      - users:read # show names instead of user IDs in the web UI
+      - users:write # show the bot as active or away
+      # Only for the "leave this channel" action. They also allow creating,
+      # renaming and archiving channels; without them, use /kick instead.
+      # - channels:manage # leave public channels
+      # - groups:write # leave private channels
+settings:
+  event_subscriptions:
+    # Nothing else: the bot sees a message only when someone mentions it.
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
