@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildAgentArgs, buildAgentEnv, buildAgentSettings } from "./agentSandbox.js";
+import {
+  buildAgentArgs,
+  buildAgentEnv,
+  buildAgentSettings,
+  buildCheckEnv,
+} from "./agentSandbox.js";
 
 const HOST_ENV: NodeJS.ProcessEnv = {
   PATH: "/usr/bin",
@@ -56,6 +61,17 @@ describe("buildAgentEnv", () => {
     expect(env.MONGO_URI).toBeUndefined();
     expect(env.GH_TOKEN).toBeUndefined();
     expect(env.SOS_INTERNAL_API_TOKEN).toBeUndefined();
+  });
+});
+
+describe("buildCheckEnv", () => {
+  it("has no credentials, not even Claude's", () => {
+    expect(Object.keys(buildCheckEnv(HOST_ENV)).sort()).toEqual(["HOME", "LANG", "PATH"]);
+  });
+
+  it("honors SOS_AGENT_ENV_PASSTHROUGH but never for server secrets", () => {
+    const env = buildCheckEnv({ ...HOST_ENV, SOS_AGENT_ENV_PASSTHROUGH: "NPM_TOKEN,GH_TOKEN" });
+    expect(Object.keys(env).sort()).toEqual(["HOME", "LANG", "NPM_TOKEN", "PATH"]);
   });
 });
 

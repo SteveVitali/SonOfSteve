@@ -248,6 +248,7 @@ The worker reads from the same `.env` file.
 The worker runs Claude Code with least privilege, because its instructions come from chat messages, thread context and PR comments written by other people:
 
 - **Environment allowlist.** The `claude` process (and every command it runs) gets only `PATH`, `HOME`, locale/temp/proxy variables, and Claude Code's own auth/provider settings (`ANTHROPIC_*`, `CLAUDE_CODE_*`, Bedrock/Vertex credentials). Slack, Discord, MongoDB, OpenAI, GitHub and `SOS_*` secrets never reach it. Pushing and opening PRs happen in the worker, outside the agent.
+- **Local checks get no credentials.** The worker runs your repo's lint and test commands itself, outside the sandbox, and the agent may have edited what they execute. They get the same allowlist without Claude's credentials. They can still read your files and reach the network, so run workers for repositories you don't fully trust on a separate machine.
 - **No `--dangerously-skip-permissions`.** Coding runs use `--permission-mode acceptEdits` with Claude Code's [Bash sandbox](https://code.claude.com/docs/en/sandboxing): commands write only inside the worktree (plus package-manager caches), reach only package registries and GitHub, and can't read `~/.ssh`, `~/.aws`, `~/.config/gh` and similar. Planning and review-comment runs are read-only (`--permission-mode dontAsk` with `Read`, `Grep`, `Glob`, `LS`). The sandbox needs macOS, Linux or WSL2; if it can't start, the run fails instead of running unsandboxed.
 - **No configuration from the checked-out branch.** Only your user settings load (`--setting-sources user`), and only the MCP servers from `repo-registry.yaml` (`--strict-mcp-config`). A PR branch can't add hooks, permissions or MCP servers.
 - **Nothing raw is posted.** PR comment replies use Claude's closing summary, not the transcript, and every PR body, review, reply and job summary is scrubbed of known token formats and the values of secret-looking environment variables.
@@ -257,7 +258,7 @@ The worker runs Claude Code with least privilege, because its instructions come 
 | `SOS_AGENT_PERMISSIONS` | `sandbox` | `bypass` restores `--dangerously-skip-permissions`. Only for workers that run inside a disposable container or VM with nothing worth stealing |
 | `SOS_AGENT_ALLOWED_DOMAINS` | (registries + GitHub) | Extra comma-separated hosts sandboxed commands may reach (e.g. a private registry) |
 | `SOS_AGENT_ALLOW_WRITE` | (package caches) | Extra comma-separated paths sandboxed commands may write |
-| `SOS_AGENT_ENV_PASSTHROUGH` | (none) | Extra comma-separated env var names to pass to the agent (e.g. `NPM_TOKEN`). Server secrets are dropped even if listed |
+| `SOS_AGENT_ENV_PASSTHROUGH` | (none) | Extra comma-separated env var names to pass to the agent and to local checks (e.g. `NPM_TOKEN`). Server secrets are dropped even if listed |
 
 ## MCP Servers
 
