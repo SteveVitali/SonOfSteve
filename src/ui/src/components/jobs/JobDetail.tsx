@@ -27,6 +27,9 @@ import { EventsTimeline } from "./EventsTimeline.js";
 import { PerformanceCard } from "./PerformanceCard.js";
 import { ResearchAudit } from "./ResearchAudit.js";
 
+const JOB_POLL_MS = 5_000;
+const FINISHED = new Set(["DONE", "FAILED", "CANCELED", "DELETED"]);
+
 export function JobDetail() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
@@ -41,6 +44,7 @@ export function JobDetail() {
   const load = useCallback(async () => {
     if (!taskId) return;
     setLoading(true);
+    setError("");
     try {
       const res = await getJob(taskId);
       setJob(res.job);
@@ -54,6 +58,26 @@ export function JobDetail() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Follow the job until it's finished, while the tab is visible.
+  const finished = !job || FINISHED.has(job.status);
+  useEffect(() => {
+    if (!taskId || finished) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const res = await getJob(taskId);
+        if (active) setJob(res.job);
+      } catch {
+        // Keep showing the last state; the next poll may succeed.
+      }
+    }, JOB_POLL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [taskId, finished]);
 
   const handleAction = async (
     action: "cancel" | "retry" | "delete" | "promote" | "respond_comments" | "confirm_plan",

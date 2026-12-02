@@ -22,6 +22,8 @@ const ROLE_ORDER = [
   "raptorSummarization",
   "embedding",
   "imageGeneration",
+  "memory",
+  "context",
 ];
 
 const SOURCE_BADGE: Record<string, { color: string; label: string }> = {
@@ -420,7 +422,7 @@ export function ModelsPage() {
               value={provider.provider || ""}
               onChange={(e) => handleProviderChange("provider", e.target.value)}
             >
-              <option value="">Default (openai_compatible)</option>
+              <option value="">Default (automatic)</option>
               {PROVIDER_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}

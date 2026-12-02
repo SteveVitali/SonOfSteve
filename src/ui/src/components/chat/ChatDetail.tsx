@@ -282,9 +282,11 @@ export function ChatDetail() {
   }, [id]);
 
   // Scroll to bottom when messages change
+  const messageCount = conversation?.messages.length ?? 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls when these change
   useEffect(() => {
     scrollToBottom();
-  }, [scrollToBottom]);
+  }, [scrollToBottom, messageCount, sending]);
 
   // Poll for updates (job status messages)
   useEffect(() => {

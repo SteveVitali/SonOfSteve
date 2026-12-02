@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
+import { SIGNED_OUT_EVENT } from "./api.js";
 import { CreateJobForm } from "./components/CreateJobForm.js";
 import { ChatDetail } from "./components/chat/ChatDetail.js";
 import { ChatsList } from "./components/chat/ChatsList.js";
@@ -106,9 +107,19 @@ function AppShell() {
 
 export function App() {
   const [authed, setAuthed] = useState(() => !!localStorage.getItem("sos_token"));
+  const [rejected, setRejected] = useState(false);
+
+  useEffect(() => {
+    const onSignedOut = () => {
+      setRejected(true);
+      setAuthed(false);
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+  }, []);
 
   if (!authed) {
-    return <TokenSetup onSet={() => setAuthed(true)} />;
+    return <TokenSetup rejected={rejected} onSet={() => setAuthed(true)} />;
   }
 
   return (

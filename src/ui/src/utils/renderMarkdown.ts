@@ -13,7 +13,9 @@ const HR_RE = /^-{3,}$/;
 const TABLE_ROW_RE = /^\|(.+)\|\s*$/;
 const TABLE_SEP_RE = /^\|?[\s-:|]+\|[\s-:|]+\|?$/;
 
-type BlockType = "paragraph" | "heading" | "ol" | "ul" | "hr" | "table";
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+
+type BlockType = "paragraph" | "heading" | "ol" | "ul" | "hr" | "table" | "code";
 
 interface Block {
   type: BlockType;
@@ -24,7 +26,7 @@ interface Block {
 /**
  * Convert a subset of standard markdown to React elements.
  * Handles: headings, ordered/unordered lists, paragraphs, bold, italic,
- * inline code, links, horizontal rules, and line breaks.
+ * inline and fenced code, links, horizontal rules, tables, and line breaks.
  */
 export function renderMarkdown(md: string): ReactNode {
   const blocks = parseBlocks(md);
@@ -37,6 +39,12 @@ export function renderMarkdown(md: string): ReactNode {
     switch (block.type) {
       case "hr":
         elements.push(createElement("hr", { key }));
+        break;
+
+      case "code":
+        elements.push(
+          createElement("pre", { key }, createElement("code", null, block.lines.join("\n"))),
+        );
         break;
 
       case "heading": {
@@ -169,6 +177,22 @@ function parseBlocks(md: string): Block[] {
   let lineIdx = 0;
   while (lineIdx < rawLines.length) {
     const trimmed = rawLines[lineIdx].trim();
+
+    // Fenced code: kept exactly as written, up to the closing fence or the end
+    const fence = rawLines[lineIdx].match(FENCE_RE)?.[1];
+    if (fence) {
+      flush();
+      const code: string[] = [];
+      lineIdx++;
+      while (lineIdx < rawLines.length) {
+        const line = rawLines[lineIdx++];
+        const close = line.trim();
+        if (close.startsWith(fence) && close === close[0].repeat(close.length)) break;
+        code.push(line);
+      }
+      blocks.push({ type: "code", lines: code });
+      continue;
+    }
 
     // Blank line → flush current block
     if (trimmed === "") {
