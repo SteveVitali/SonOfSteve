@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../../shared/logger.js";
@@ -9,6 +10,27 @@ const log = createLogger("server:spawnWorker");
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, "../../..");
+
+/** Where auto-spawned workers write stdout and stderr. */
+export function workerLogPath(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env.SOS_WORKSPACE_ROOT
+    ? path.join(env.SOS_WORKSPACE_ROOT, "logs")
+    : path.join(projectRoot, "logs");
+  return path.join(dir, "worker.log");
+}
+
+/** Open the worker log for appending; fall back to no output if that fails. */
+function openWorkerLog(): number | "ignore" {
+  const file = workerLogPath();
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    // Owner-only: job output can contain code and chat text.
+    return openSync(file, "a", 0o600);
+  } catch (err: unknown) {
+    log.warn("Could not open the worker log", { file, error: (err as Error).message });
+    return "ignore";
+  }
+}
 
 /** PIDs of worker processes spawned by this server instance. */
 const spawnedPids = new Set<number>();
@@ -22,10 +44,17 @@ export function spawnWorkerProcess(): number {
   const workerEntry = path.resolve(projectRoot, "src/worker/index.ts");
   const tsxBin = path.resolve(projectRoot, "node_modules/.bin/tsx");
 
+  const out = openWorkerLog();
   const child = spawn(tsxBin, [workerEntry], {
-    stdio: "ignore",
+    stdio: ["ignore", out, out],
     env: process.env,
     detached: true,
+  });
+  // The child has its own copy of the descriptor.
+  if (typeof out === "number") closeSync(out);
+  // Without a listener, a failed spawn would be an uncaught error.
+  child.on("error", (err) => {
+    log.error("Worker process failed to start", { error: err.message });
   });
   // unref so the server can exit without waiting for the child.
   // detached gives each worker its own process group so we can
@@ -35,8 +64,17 @@ export function spawnWorkerProcess(): number {
   const pid = child.pid;
   if (pid) {
     spawnedPids.add(pid);
-    child.on("exit", () => spawnedPids.delete(pid));
-    log.info("Spawned worker process", { pid });
+    child.on("exit", (code, signal) => {
+      if (spawnedPids.delete(pid) && (code || signal)) {
+        log.error("Worker process exited; see its log", {
+          pid,
+          code,
+          signal,
+          log: workerLogPath(),
+        });
+      }
+    });
+    log.info("Spawned worker process", { pid, log: workerLogPath() });
   }
 
   return pid ?? 0;

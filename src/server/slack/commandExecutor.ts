@@ -17,6 +17,8 @@ export interface CommandResult {
 export interface CommandContext {
   userId: string;
   ownerId: string;
+  /** Queue key for jobs created by this command; unset = `ownerId`. */
+  jobOwner?: string;
   source: "slack" | "discord" | "web";
   eventId: string;
   attachments?: JobAttachment[];

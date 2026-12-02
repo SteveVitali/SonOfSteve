@@ -60,6 +60,35 @@ describe("executeCommand", () => {
       expect(result.actionTaken).toContain("created job");
     });
 
+    it("queues every job under the job owner and records who asked", async () => {
+      const create: RoutedAction = {
+        command: "create_job",
+        args: { task_text: "fix it" },
+        reply: "On it.",
+      };
+      // A trusted Slack user who isn't the owner, and the Discord owner.
+      await executeCommand(create, {
+        ...ctx,
+        userId: "U_FRIEND",
+        jobOwner: "queue",
+        trusted: true,
+        eventId: "evt_queue_slack",
+      });
+      await executeCommand(create, {
+        userId: "123456789012345678",
+        ownerId: "123456789012345678",
+        jobOwner: "queue",
+        source: "discord",
+        eventId: "evt_queue_discord",
+        discord: { channelId: "1", threadId: "2", messageId: "3" },
+      });
+
+      const jobs = await getJobsCollection().find({}).sort({ created_at: 1 }).toArray();
+      expect(jobs.map((j) => j.requested_by)).toEqual(["queue", "queue"]);
+      expect(jobs[0].slack_requester).toBe("U_FRIEND");
+      expect(jobs[1].discord_requester).toBe("123456789012345678");
+    });
+
     it("handles creation failure gracefully", async () => {
       // Use a fresh eventId matching the existing one to trigger idempotency (not an error)
       // Instead, close mongo to force an error — but that's destructive.

@@ -112,28 +112,15 @@ cp repo-registry.example.yaml repo-registry.yaml
 # Edit repo-registry.yaml with your actual repos
 ```
 
-### 4. Build the Web UI
+### 4. Run
 
 ```bash
-npm run build:ui
+npm start
 ```
 
-### 5. Run
+This builds the web UI and starts the server, which starts one worker (its output goes to `$SOS_WORKSPACE_ROOT/logs/worker.log`). Open `http://localhost:3000`.
 
-```bash
-# Terminal 1: Start server (HTTP API + Slack Socket Mode)
-npm run server
-
-# Terminal 2: Start worker pool
-npm run worker
-```
-
-Or run both together:
-```bash
-npm run dev
-```
-
-The web UI is available at `http://localhost:3006` (or `http://localhost:5173` in dev mode with hot reload via `npm run dev:ui`).
+For development, `npm run dev` runs the server, worker and UI together, with hot reload at `http://localhost:5173`.
 
 ---
 
@@ -180,7 +167,7 @@ See [docs/SLACK_SETUP.md](docs/SLACK_SETUP.md) for Slack setup and [docs/DISCORD
 
 ### Via Web UI
 
-1. Open `http://localhost:3006`
+1. Open `http://localhost:3000`
 2. Enter your `SOS_INTERNAL_API_TOKEN`
 3. Use the dashboard:
    - **Chats** — conversational interface with the same LLM routing as Slack
@@ -298,7 +285,7 @@ Workers claim jobs atomically with a lease. Heartbeats extend the lease every 15
 - Run `gh auth status` to verify
 
 ### Worker not picking up jobs
-- Check `SOS_REQUESTED_BY_SLACK_USER` matches the Slack user who created the job
+- Check the server and worker have the same `SOS_OWNER_ID`
 - Verify `SOS_INTERNAL_API_TOKEN` matches between server and worker
 - Check worker logs for poll/claim errors
 - Open the **Workers** tab in the web UI to verify the worker is registered and online

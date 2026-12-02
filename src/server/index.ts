@@ -305,6 +305,7 @@ async function main() {
         {
           discordBotUserId,
           discordJobOwner: config.discordJobOwner,
+          jobOwner: config.jobOwner,
           maxThreadMessages: config.maxThreadMessages,
           maxAttachmentSizeMb: config.maxAttachmentSizeMb,
           githubUsername: config.githubUsername || undefined,

@@ -6,12 +6,13 @@
  * authenticated as the owner, so the owner is derived from server config, never
  * trusted from a request body; a request may only pick among the owner's own IDs.
  */
+import { DEFAULT_OWNER_ID } from "../../shared/owner.js";
 import type { ServerConfig } from "../config.js";
 
 type OwnerConfig = Pick<ServerConfig, "slackJobOwner" | "discordJobOwner">;
 
 /** Fallback owner key when neither Slack nor Discord is configured (web-only). */
-export const WEB_ONLY_OWNER = "owner";
+export const WEB_ONLY_OWNER = DEFAULT_OWNER_ID;
 
 /** All IDs the owner's memories may be stored under. */
 export function ownerIds(config: OwnerConfig): string[] {

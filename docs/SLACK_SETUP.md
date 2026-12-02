@@ -25,7 +25,7 @@
 
 ## Finding Your Slack User ID
 
-Click your name in Slack → "Profile" → "⋯" → "Copy member ID". This is the `SOS_REQUESTED_BY_SLACK_USER` for the worker.
+Click your name in Slack → "Profile" → "⋯" → "Copy member ID". Set it as `SOS_OWNER_ID`.
 
 ## LLM-Powered Message Routing
 

@@ -349,7 +349,7 @@ export function createWebRoutes(config: ServerConfig): Router {
 
   // GET /api/web/identity — canonical job owner ID from server config
   router.get("/identity", (_req: Request, res: Response) => {
-    res.json({ jobOwner: config.slackJobOwner });
+    res.json({ jobOwner: config.jobOwner });
   });
 
   // GET /api/web/users

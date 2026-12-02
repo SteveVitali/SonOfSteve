@@ -38,7 +38,7 @@ Add the following to your `.env` file:
 DISCORD_BOT_TOKEN=your-bot-token-here
 DISCORD_BOT_USER_ID=your-application-id-here
 
-# Discord job ownership (must match a worker's SOS_REQUESTED_BY_SLACK_USER for workers to claim Discord-created jobs)
+# Your Discord user ID: the only person trusted to start jobs (plus SOS_ALLOWED_USERS)
 SOS_DISCORD_JOB_OWNER=your-discord-user-id
 
 # Always @-mention this Discord user in bot messages (optional, for personal notifications)

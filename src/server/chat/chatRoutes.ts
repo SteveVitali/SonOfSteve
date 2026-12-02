@@ -120,8 +120,9 @@ export function createChatRoutes(config: ServerConfig): Router {
 
       // Execute the command
       const ctx: CommandContext = {
-        userId: config.slackJobOwner,
-        ownerId: config.slackJobOwner,
+        userId: webOwner,
+        ownerId: webOwner,
+        jobOwner: config.jobOwner,
         source: "web",
         eventId: `web-chat-${userMessage.id}`,
         web: { conversationId: conversation.conversation_id },

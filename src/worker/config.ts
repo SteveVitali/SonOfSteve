@@ -1,4 +1,5 @@
 import { createLogger } from "../shared/logger.js";
+import { resolveJobOwner } from "../shared/owner.js";
 
 const log = createLogger("worker:config");
 
@@ -28,9 +29,13 @@ function optionalBool(name: string, fallback: boolean): boolean {
 
 export function loadWorkerConfig() {
   return {
-    apiBaseUrl: required("SOS_API_BASE_URL"),
+    apiBaseUrl: optionalStr(
+      "SOS_API_BASE_URL",
+      `http://127.0.0.1:${optionalInt("SOS_SERVER_PORT", 3000)}`,
+    ),
     apiToken: required("SOS_INTERNAL_API_TOKEN"),
-    requestedBy: required("SOS_REQUESTED_BY_SLACK_USER"),
+    /** Must match the server; both derive it from the same variables. */
+    requestedBy: resolveJobOwner(),
     nodeId: optionalStr("SOS_NODE_ID", "local"),
     pollIntervalSeconds: optionalInt("SOS_POLL_INTERVAL_SECONDS", 10),
     leaseSeconds: optionalInt("SOS_LEASE_SECONDS", 120),

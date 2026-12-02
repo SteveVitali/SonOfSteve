@@ -32,6 +32,8 @@ interface DiscordMentionEvent {
 export interface DiscordConfig {
   discordBotUserId: string;
   discordJobOwner: string;
+  /** Queue key for jobs; unset = `discordJobOwner`. */
+  jobOwner?: string;
   maxThreadMessages: number;
   maxAttachmentSizeMb: number;
   githubUsername?: string;
@@ -171,6 +173,7 @@ export function createDiscordMentionHandler(config: DiscordConfig, discordPoster
     const ctx = {
       userId: event.userId,
       ownerId: owner,
+      jobOwner: config.jobOwner,
       trusted,
       source: "discord" as const,
       eventId,
