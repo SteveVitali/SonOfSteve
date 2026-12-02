@@ -26,6 +26,18 @@ export function primaryOwnerId(config: OwnerConfig): string {
 }
 
 /**
+ * Whose memory a job reads. Jobs with no chat requester (web, scheduled) carry
+ * the job queue's ID, which needn't be the ID memories are stored under. Any
+ * other requester keeps their own ID, so allowed users don't read the owner's.
+ */
+export function memoryOwnerForJob(
+  requester: string,
+  config: OwnerConfig & Pick<ServerConfig, "jobOwner">,
+): string {
+  return requester === config.jobOwner ? primaryOwnerId(config) : requester;
+}
+
+/**
  * The owner a web request acts on: the requested ID if it's one of the owner's,
  * the primary owner if none was requested, or null if it names someone else.
  */

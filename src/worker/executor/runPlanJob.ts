@@ -1,5 +1,6 @@
 import { createLogger } from "../../shared/logger.js";
 import { computeTokenCost } from "../../shared/modelPricing.js";
+import { jobRequester } from "../../shared/owner.js";
 import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
@@ -118,7 +119,7 @@ export async function runPlanJob(
     try {
       const unified = await api.getUnifiedContext({
         query: job.task_text,
-        owner: job.requested_by || "system",
+        owner: jobRequester(job) || "system",
         scopes: ["plan_job", "all"],
         allowDeep: false, // Plan jobs use fast path
       });

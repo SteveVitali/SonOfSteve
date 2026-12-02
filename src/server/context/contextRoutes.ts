@@ -6,6 +6,8 @@
 import { type Request, type Response, Router } from "express";
 import type { KBScope } from "../../shared/kbTypes.js";
 import { createLogger } from "../../shared/logger.js";
+import type { ServerConfig } from "../config.js";
+import { memoryOwnerForJob } from "../memory/memoryOwner.js";
 import { assembleContext } from "./contextAssembler.js";
 
 const log = createLogger("server:context:routes");
@@ -13,7 +15,7 @@ const log = createLogger("server:context:routes");
 /**
  * Create worker-facing context routes.
  */
-export function createContextWorkerRoutes(): Router {
+export function createContextWorkerRoutes(config: ServerConfig): Router {
   const router = Router();
 
   // POST /api/worker/context — unified context assembly for workers
@@ -36,7 +38,7 @@ export function createContextWorkerRoutes(): Router {
 
       const result = await assembleContext({
         query,
-        owner,
+        owner: memoryOwnerForJob(owner, config),
         scopes: scopes as KBScope[],
         allowDeepEscalation: allowDeep !== false,
         maxTokens: typeof maxTokens === "number" ? maxTokens : undefined,

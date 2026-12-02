@@ -58,6 +58,8 @@ export interface Job {
   job_type?: string;
   source: { type: string; event_id?: string };
   requested_by: string;
+  slack_requester?: string;
+  discord_requester?: string;
   status: string;
   created_at: string;
   updated_at: string;

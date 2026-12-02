@@ -1,5 +1,6 @@
 import { createLogger } from "../../shared/logger.js";
 import { computeTokenCost } from "../../shared/modelPricing.js";
+import { jobRequester } from "../../shared/owner.js";
 import { slugify } from "../../shared/slug.js";
 import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
 import { wrapUntrustedContext } from "../../shared/untrusted.js";
@@ -311,7 +312,7 @@ export async function runJob(
         const scope = job.plan?.summary ? "create_job" : "agent_task";
         const unified = await api.getUnifiedContext({
           query: job.task_text,
-          owner: job.requested_by || "system",
+          owner: jobRequester(job) || "system",
           scopes: [scope, "all"],
           allowDeep: false, // Workers use fast path for latency
         });

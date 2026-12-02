@@ -4,7 +4,7 @@ import { cancelJob, deleteJob, type Job, retryJob } from "../../api.js";
 import { getSlackNameCache, useSlackNames } from "../../hooks/useSlackNames.js";
 import { useAppData } from "../../stores/AppDataContext.js";
 import { css, lastSubstantiveEvent } from "../../styles/theme.js";
-import { formatUserShort } from "../../utils/format.js";
+import { formatUserShort, jobRequester } from "../../utils/format.js";
 import { LastUpdated } from "../shared/LastUpdated.js";
 import { PageHeader } from "../shared/PageHeader.js";
 import { Pagination } from "../shared/Pagination.js";
@@ -20,8 +20,8 @@ function getJobSortValue(job: Job, key: SortKey): string {
     case "status":
       return job.status;
     case "requested_by": {
-      const cached = cache.get(job.requested_by);
-      return (cached?.displayName || job.requested_by).toLowerCase();
+      const requester = jobRequester(job);
+      return (cache.get(requester)?.displayName || requester).toLowerCase();
     }
     case "created_at":
       return job.created_at;
@@ -113,7 +113,7 @@ export function JobsList() {
   }, [jobs, navigate]);
 
   // Resolve Slack display names for all visible user IDs
-  const allUserIds = [...new Set([...users, ...jobs.map((j) => j.requested_by)])];
+  const allUserIds = [...new Set([...users, ...jobs.map(jobRequester)])];
   useSlackNames(allUserIds);
   const cache = getSlackNameCache();
 
