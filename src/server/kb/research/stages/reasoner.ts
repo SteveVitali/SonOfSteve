@@ -1,7 +1,7 @@
 /**
- * Reasoner stage — IRCoT (Interleaving Retrieval with Chain-of-Thought).
- * Phase 2: Decides whether accumulated information is sufficient or if
- * follow-up queries are needed.
+ * Reasoner stage: decides whether the accumulated information is sufficient or
+ * follow-up queries are needed. Inspired by IRCoT, but it doesn't use chain-of-
+ * thought sentences as queries. (The setting is still called `enable_ircot`.)
  */
 
 import type { KBSearchResult } from "../../../../shared/kbTypes.js";
@@ -66,9 +66,9 @@ export async function runReasoner(
   });
 
   if (!config.enable_ircot) {
-    // If IRCoT is disabled, always mark as sufficient
+    // If it's disabled, always mark as sufficient
     const result: ReasoningResult = {
-      reasoning_text: "IRCoT disabled — skipping reasoning.",
+      reasoning_text: "Follow-up retrieval is off — skipping reasoning.",
       is_sufficient: true,
       follow_up_queries: [],
       missing_info: [],

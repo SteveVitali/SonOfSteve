@@ -13,7 +13,7 @@
  *   2. Gating: skip reranker if single-source or empty
  *   3. LLM reranker + sufficiency evaluation (1 LLM call)
  *   4. If insufficient: deep escalation via researchKnowledgeBases()
- *   5. Position-aware serialization within shared token budget
+ *   5. Serialization within a shared token budget
  */
 
 import { getCapabilities } from "../../shared/capabilities.js";

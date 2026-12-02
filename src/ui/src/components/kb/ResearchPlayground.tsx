@@ -17,7 +17,7 @@ import { MetricsSummary, ResearchTimeline } from "./ResearchTimeline.js";
 
 const STRATEGY_DESCRIPTIONS: Record<ResearchStrategy, string> = {
   simple: "Fast — HyDE + reranking (2-4s, ~3 LLM calls)",
-  deep: "Thorough — decomposition + IRCoT loop + CRAG (5-15s, ~5-10 LLM calls)",
+  deep: "Thorough — decomposition + follow-up retrieval + CRAG-style grading (5-15s, ~5-10 LLM calls)",
   agent: "Full agent — ReAct tool-use loop (10-30s, ~8-20 LLM calls)",
 };
 

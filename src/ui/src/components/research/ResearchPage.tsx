@@ -17,7 +17,7 @@ const STRATEGY_OPTIONS: Array<{ value: ResearchStrategy | ""; label: string; des
   {
     value: "deep",
     label: "Deep",
-    desc: "Thorough — decomposition + IRCoT + CRAG (~5-15s, ~5-10 LLM calls)",
+    desc: "Thorough — decomposition + follow-up retrieval + CRAG-style grading (~5-15s, ~5-10 LLM calls)",
   },
   {
     value: "agent",

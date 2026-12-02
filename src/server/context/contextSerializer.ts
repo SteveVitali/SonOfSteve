@@ -1,14 +1,11 @@
 /**
- * Position-aware context serializer for the unified context layer.
+ * Context serializer for the unified context layer.
  *
  * Converts a ranked list of ContextItem[] into a formatted string for
  * injection into the LLM system prompt, respecting a shared token budget.
  *
- * Research basis:
- * - "Lost in the Middle" (Liu et al., TACL 2024): positional bias in LLM attention.
- *   Modern models have improved, so we trust the reranker's ordering rather than
- *   applying a rigid positional template.
- * - The one exception: user profile is always the preamble (identity context).
+ * Items are packed greedily in the reranker's order. The user profile, if any,
+ * always comes first.
  */
 
 import { createLogger } from "../../shared/logger.js";

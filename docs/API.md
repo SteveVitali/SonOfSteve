@@ -823,10 +823,10 @@ Returns the active model assignments for all roles (routing, titleGeneration, re
 ```json
 {
   "models": {
-    "routing": { "model": "claude-opus-4.5", "envVar": "SOS_LLM_MODEL" },
-    "titleGeneration": { "model": "claude-opus-4.5", "envVar": "SOS_TITLE_MODEL" },
-    "research": { "model": "claude-opus-4.5", "envVar": "SOS_RESEARCH_LLM_MODEL" },
-    "raptorSummarization": { "model": "claude-opus-4.5", "envVar": "SOS_RAPTOR_MODEL" },
+    "routing": { "model": "claude-sonnet-5-5", "envVar": "SOS_LLM_MODEL" },
+    "titleGeneration": { "model": "claude-sonnet-5-5", "envVar": "SOS_TITLE_MODEL" },
+    "research": { "model": "gpt-4.1-mini", "envVar": "SOS_RESEARCH_LLM_MODEL" },
+    "raptorSummarization": { "model": "gpt-4.1-mini", "envVar": "SOS_RAPTOR_MODEL" },
     "embedding": { "model": "text-embedding-3-small", "envVar": "SOS_EMBEDDING_MODEL" },
     "imageGeneration": { "model": "gpt-image-1", "envVar": "SOS_IMAGE_MODEL" },
     "memory": { "model": "gpt-4.1-mini", "envVar": "SOS_MEMORY_MODEL" },
