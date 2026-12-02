@@ -7,6 +7,7 @@
 | [DISCORD_SETUP](DISCORD_SETUP.md) | Creating the Discord bot |
 | [ARCHITECTURE](ARCHITECTURE.md) | How the pieces fit together |
 | [API](API.md) | HTTP endpoints |
+| [PERSONA](PERSONA.md) | Changing how the bot talks |
 | [../SECURITY](../SECURITY.md) | Who is trusted, what is contained, what leaves your machine |
 | [../CONTRIBUTING](../CONTRIBUTING.md) | Development setup and conventions |
 | [design/](design/README.md) | Design documents from when features were built |

@@ -287,7 +287,7 @@ routing-config.yaml
 ### Config Structure
 
 ```yaml
-system_prompt: "You are Steve, a senior staff engineer..."  # LLM system prompt
+system_prompt: "You are the assistant for Son of Steve..."  # LLM system prompt
 model: "claude-opus-4.5"                                   # optional model override
 
 actions:
@@ -446,7 +446,7 @@ son-of-steve/
 │   │   ├── routing/
 │   │   │   ├── routingConfig.ts    # Load, save, reload, watch routing-config.yaml
 │   │   │   ├── routingTypes.ts     # TypeScript interfaces for YAML config schema (14 execution types)
-│   │   │   ├── defaultConfig.ts    # Default routing-config.yaml generation
+│   │   │   ├── defaultConfig.ts    # Reads routing-config.default.yaml
 │   │   │   ├── executors.ts        # Action execution dispatch (14 handlers, one per execution type)
 │   │   │   ├── toolBuilder.ts      # Build LLM tool definitions + prompt sections from YAML actions
 │   │   │   ├── template.ts         # Mustache-style template rendering for replies
@@ -611,7 +611,7 @@ son-of-steve/
 ├── .env.example
 ├── .gitignore
 ├── repo-registry.example.yaml
-├── routing-config.yaml    # YAML-driven LLM action routing (auto-generated if missing)
+├── routing-config.default.yaml    # YAML-driven LLM action routing (copied to routing-config.yaml on first start)
 └── README.md
 ```
 

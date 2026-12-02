@@ -25,7 +25,7 @@ describe("initRoutingConfig", () => {
     expect(existsSync(configPath)).toBe(false);
     const config = initRoutingConfig(configPath);
     expect(existsSync(configPath)).toBe(true);
-    expect(config.system_prompt).toContain("Steve");
+    expect(config.system_prompt).toContain("{ACTIONS}");
     expect(Object.keys(config.actions).length).toBeGreaterThan(5);
   });
 
@@ -63,7 +63,7 @@ describe("getRoutingConfig", () => {
     writeFileSync(configPath, generateDefaultConfig(), "utf-8");
     initRoutingConfig(configPath);
     const config = getRoutingConfig();
-    expect(config.system_prompt).toContain("Steve");
+    expect(config.system_prompt).toContain("{ACTIONS}");
   });
 });
 

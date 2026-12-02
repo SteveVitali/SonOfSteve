@@ -36,3 +36,6 @@ repo-registry.yaml
 
 # Runtime model overrides written by the web UI (see model-config.example.yaml)
 model-config.yaml
+
+# Created from routing-config.default.yaml; the web UI edits it
+routing-config.yaml

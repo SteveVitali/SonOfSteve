@@ -2,7 +2,7 @@
  * TypeScript types for the YAML-driven routing configuration.
  *
  * The routing config is the single source of truth for:
- * - Steve's system prompt / personality
+ * - The system prompt and persona
  * - Available actions (tools the LLM can choose)
  * - Execution definitions (what happens when an action is triggered)
  * - Custom actions defined by the user

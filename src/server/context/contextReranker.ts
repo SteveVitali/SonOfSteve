@@ -19,7 +19,7 @@ const log = createLogger("server:context:reranker");
 
 // ─── Prompt (stable system message for prompt caching) ───────
 
-const RERANKER_SYSTEM_PROMPT = `You are a context relevance evaluator for a coding agent called Steve.
+const RERANKER_SYSTEM_PROMPT = `You are a context relevance evaluator for a coding assistant.
 Given a user query and candidate context items from knowledge bases and learned memories, produce an optimal ranking and assess sufficiency.
 
 For each candidate, consider:
