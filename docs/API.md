@@ -1340,7 +1340,7 @@ Triggers an asynchronous RAPTOR tree build for the specified knowledge base. Ret
     "target_cluster_size": 8,
     "min_cluster_size": 5,
     "max_levels": 4,
-    "summary_model": "claude-opus-4.5",
+    "summary_model": "gpt-4.1-mini",
     "max_summary_input_tokens": 4000
   }
 }
