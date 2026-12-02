@@ -63,12 +63,15 @@ vi.mock("./chunks.js", () => ({
   }),
 }));
 
+import { resolveGitHubConfig } from "./githubConfig.js";
 import {
   getChunkStats,
+  getIncompleteChunks,
   getTaskLastRunTimestamps,
   resetStaleInProgressChunks,
   setTaskLastRun,
 } from "./githubRepo.js";
+import { syncChunk, syncOpenPrs } from "./prSyncer.js";
 import { writeSyncLog } from "./syncEventLog.js";
 import { computeNextRunAt, GitHubSyncService } from "./syncService.js";
 
@@ -264,6 +267,86 @@ describe("GitHubSyncService", () => {
 
       // setTaskLastRun should have been called for the hot-prs task
       expect(mockedSetTaskLastRun).toHaveBeenCalledWith("testorg", "hot-prs", expect.any(Date));
+    });
+  });
+
+  describe("stuck states", () => {
+    const chunk = (status: "pending" | "failed", attempt: number) =>
+      ({
+        _id: "c1",
+        status,
+        attempt,
+        chunk_start: new Date("2026-01-01"),
+        chunk_end: new Date("2026-01-29"),
+      }) as never;
+    const taskTypes = async () => (await service.getStatus()).tasks.map((t) => t.type);
+    const config = (org: string) =>
+      ({
+        token: "ghp_test",
+        org,
+        syncEnabled: true,
+        historyDays: 365,
+        chunkDays: 28,
+        chunkEpoch: "2024-01-01",
+        hotIntervalSeconds: 900,
+        warmIntervalSeconds: 3600,
+      }) as never;
+
+    beforeEach(() => {
+      mockedGetTaskTimestamps.mockResolvedValue({});
+      mockedResetStaleInProgress.mockResolvedValue(0);
+      mockedGetChunkStats.mockResolvedValue({ pending: 0, in_progress: 0, failed: 1 } as never);
+      vi.mocked(getIncompleteChunks).mockResolvedValue([]);
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("TestOrg"));
+    });
+
+    it("a manual trigger restarts a backfill that gave up", async () => {
+      vi.mocked(getIncompleteChunks).mockResolvedValue([chunk("failed", 3)]);
+      await service.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await taskTypes()).not.toContain("backfill-chunk");
+
+      vi.mocked(getIncompleteChunks).mockResolvedValue([chunk("pending", 0)]);
+      await service.triggerTask("backfill-chunk");
+      expect(await taskTypes()).toContain("backfill-chunk");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(syncChunk).toHaveBeenCalledWith("ghp_test", "testorg", "2026-01-01", "2026-01-29");
+    });
+
+    it("triggering twice doesn't queue two backfills", async () => {
+      await service.start();
+      await service.triggerTask("backfill-chunk");
+      await service.triggerTask("backfill-chunk");
+      expect((await taskTypes()).filter((t) => t === "backfill-chunk")).toHaveLength(1);
+    });
+
+    it("starts over for a new org instead of calling its history complete", async () => {
+      await service.start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      vi.mocked(syncOpenPrs).mockClear();
+      mockedWriteSyncLog.mockClear();
+
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("OtherOrg"));
+      vi.mocked(getIncompleteChunks).mockResolvedValue([chunk("pending", 0)]);
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(mockedGetTaskTimestamps).toHaveBeenLastCalledWith("otherorg");
+      // A full sweep: the old org's cursor doesn't apply.
+      expect(syncOpenPrs).toHaveBeenCalledWith("ghp_test", "OtherOrg", undefined);
+      expect(syncChunk).toHaveBeenCalledWith("ghp_test", "otherorg", "2026-01-01", "2026-01-29");
+      expect(mockedWriteSyncLog).not.toHaveBeenCalledWith(
+        "info",
+        "backfill",
+        expect.stringContaining("100% complete"),
+      );
+    });
+
+    it("does nothing while no org is set", async () => {
+      await service.start();
+      vi.mocked(syncOpenPrs).mockClear();
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config(""));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(syncOpenPrs).not.toHaveBeenCalled();
     });
   });
 });
