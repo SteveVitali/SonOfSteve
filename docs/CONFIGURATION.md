@@ -254,10 +254,35 @@ The worker runs Claude Code with least privilege, because its instructions come 
 
 | Variable | Default | Description |
 |---|---|---|
-| `SOS_AGENT_PERMISSIONS` | `sandbox` | `bypass` restores `--dangerously-skip-permissions`. Only for workers that run inside a disposable container or VM with nothing worth stealing |
+| `SOS_AGENT_PERMISSIONS` | `sandbox` | `bypass` restores `--dangerously-skip-permissions`. Only for workers in a disposable VM with nothing worth stealing: the agent can then read the worker's own tokens (see [Workers in a container or VM](#workers-in-a-container-or-vm)) |
 | `SOS_AGENT_ALLOWED_DOMAINS` | (registries + GitHub) | Extra comma-separated hosts sandboxed commands may reach (e.g. a private registry) |
 | `SOS_AGENT_ALLOW_WRITE` | (package caches) | Extra comma-separated paths sandboxed commands may write |
 | `SOS_AGENT_ENV_PASSTHROUGH` | (none) | Extra comma-separated env var names to pass to the agent (e.g. `NPM_TOKEN`). Server secrets are dropped even if listed |
+
+### Workers in a container or VM
+
+Workers run fine on your own machine. Run them somewhere else when you want job code, including a repository's tests and install scripts, kept off it.
+
+**Container.** With the server running on the host:
+
+```bash
+# .env: a GitHub token that can push to your repos and open pull requests
+GH_TOKEN=github_pat_...
+
+SOS_WORKER_PROCESSES=0 npm start            # so the server starts no worker of its own
+docker compose --profile worker up -d --build
+docker compose --profile worker logs -f worker
+```
+
+- The container gets the Anthropic key, the GitHub token and the internal API token. Slack, Discord and MongoDB settings stay out of it. To pass more, such as a variable an MCP server needs, add it to `environment` in `docker-compose.yml`.
+- `git@github.com:` URLs in `repo-registry.yaml` are cloned over HTTPS with `GH_TOKEN`. Use a fine-grained token limited to the repos you registered.
+- Clones live in the `workspace` volume. Commits use `SOS_GIT_NAME` and `SOS_GIT_EMAIL`.
+- On Linux the container can't reach a server bound to `127.0.0.1`. Set `SOS_SERVER_HOST` to the Docker bridge address (usually `172.17.0.1`).
+- The image is large (about 3 GB) and has Node.js and Git only. If your repos need other tools for their tests, add them to `Dockerfile.worker`.
+
+**Keep the sandbox on in a container.** The agent runs as the same user as the worker, so with `SOS_AGENT_PERMISSIONS=bypass` its commands can read the worker's GitHub and API tokens from `/proc`. The sandbox hides them. It needs user namespaces, so the compose file turns off Docker's seccomp, AppArmor and masked-path defaults for this container and drops all capabilities instead.
+
+**VM.** Install Node.js 22, Git, the GitHub CLI, Claude Code, `bubblewrap` and `socat`, then set the four required values plus `SOS_API_BASE_URL` in `.env`. Run `npm run doctor` (its MongoDB check fails on a worker-only machine, which is fine) and `npm run worker`. The worker only makes outgoing requests to the server. If the server is on another machine, put TLS or a private network in front of it: the API token is sent with every request.
 
 ## MCP Servers
 

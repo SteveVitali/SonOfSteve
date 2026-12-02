@@ -1,15 +1,55 @@
-# Local development: MongoDB instance
-# Usage: docker compose up -d
-# Connect with: mongodb://localhost:27017/son_of_steve
+# MongoDB for local development:
+#   docker compose up -d
+#
+# Optional: a worker in a container (see docs/CONFIGURATION.md#workers-in-a-container-or-vm):
+#   docker compose --profile worker up -d --build
 
 services:
   mongo:
     image: mongo:7
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo-data:/data/db
     restart: unless-stopped
 
+  worker:
+    profiles: [worker]
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    # Only what a worker needs, instead of the whole .env: chat tokens and the
+    # database URI stay out of the container.
+    environment:
+      SOS_API_BASE_URL: ${SOS_WORKER_API_BASE_URL:-http://host.docker.internal:${SOS_SERVER_PORT:-3000}}
+      SOS_INTERNAL_API_TOKEN: ${SOS_INTERNAL_API_TOKEN:-}
+      SOS_OWNER_ID: ${SOS_OWNER_ID:-}
+      SOS_REQUESTED_BY_SLACK_USER: ${SOS_REQUESTED_BY_SLACK_USER:-}
+      SOS_SLACK_JOB_OWNER: ${SOS_SLACK_JOB_OWNER:-}
+      SOS_DISCORD_JOB_OWNER: ${SOS_DISCORD_JOB_OWNER:-}
+      SOS_NODE_ID: ${SOS_NODE_ID:-container}
+      SOS_WORKSPACE_ROOT: /workspace
+      SOS_REPO_REGISTRY: /config/repo-registry.yaml
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GH_TOKEN: ${GH_TOKEN:-}
+      SOS_GIT_NAME: ${SOS_GIT_NAME:-Son of Steve}
+      SOS_GIT_EMAIL: ${SOS_GIT_EMAIL:-sos@localhost}
+    volumes:
+      - workspace:/workspace
+      - ${SOS_REPO_REGISTRY:-./repo-registry.yaml}:/config/repo-registry.yaml:ro
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    init: true
+    cap_drop: [ALL]
+    # Claude Code's sandbox (bubblewrap) needs user namespaces, which Docker's
+    # default profiles block. The sandbox is what keeps the agent away from the
+    # worker's own tokens, so it stays on.
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+      - systempaths=unconfined
+    restart: unless-stopped
+
 volumes:
   mongo-data:
+  workspace:

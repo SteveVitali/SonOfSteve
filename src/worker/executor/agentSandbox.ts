@@ -15,8 +15,9 @@
  *   project/local settings or `.mcp.json` from the checked-out branch, which a
  *   PR author controls (hooks and MCP servers there would run on the host).
  *
- * Operators running workers inside a disposable container or VM can opt back
- * into the old behavior with SOS_AGENT_PERMISSIONS=bypass.
+ * Operators running workers inside a disposable VM can opt back into the old
+ * behavior with SOS_AGENT_PERMISSIONS=bypass. The agent runs as the worker's
+ * user, so it can then read the worker's own tokens.
  */
 
 /** Variables Claude Code (and ordinary dev tools) need to run. */
