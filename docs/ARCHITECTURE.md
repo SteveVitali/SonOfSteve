@@ -210,11 +210,11 @@ This means there is **no single point of failure** for job execution — as long
 ## Data Flow: Slack Mention → PR
 
 ```
-1. User types: @SonOfSteve fix the auth bug repo=my-api tests=full
+1. User types: @SonOfSteve fix the auth bug in my-api
 2. Slack sends app_mention event via Socket Mode to sos-server
 3. Server:
    a. Extracts event_id, user, channel, thread_ts, text
-   b. Strips bot mention, parses modifiers (repo=, tests=, etc.)
+   b. Strips the bot mention
    c. Inserts job doc with status=QUEUED (idempotent by event_id)
    d. Posts "Queued ✅ task_id=..." to Slack thread
 4. Worker (polling):
@@ -413,7 +413,6 @@ son-of-steve/
 │   │   ├── time.ts            # Date helpers (nowDate, addSeconds, isExpired)
 │   │   ├── slug.ts            # Text slugification for branch names
 │   │   ├── slackMarkdown.ts   # Slack mrkdwn → plain text conversion
-│   │   ├── discordMarkdown.ts # Discord mention normalization + Slack link cleanup
 │   │   └── logger.ts          # Structured JSON logger with secret redaction
 │   │
 │   ├── server/                # sos-server process

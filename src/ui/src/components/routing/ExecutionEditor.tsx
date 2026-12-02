@@ -275,13 +275,6 @@ function JobActionFields({ execution, onUpdate }: ExecutionFieldProps) {
           label="Require PR"
         />
       </div>
-      <Field label="Extra Args (comma-separated)">
-        <ChipsInput
-          values={execution.extra_args || []}
-          onChange={(v) => onUpdate("extra_args", v.length ? v : undefined)}
-          placeholder="e.g. revised_task_text, reviewers"
-        />
-      </Field>
       <ReplyTemplatesEditor
         execution={execution}
         onChange={onUpdate}
