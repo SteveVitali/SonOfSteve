@@ -155,6 +155,23 @@ export function buildAgentEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
   return out;
 }
 
+/**
+ * The environment for lint and test commands the worker runs itself. The agent
+ * may have edited what they execute, and they run outside its sandbox, so they
+ * get the base allowlist and SOS_AGENT_ENV_PASSTHROUGH, and no credentials.
+ */
+export function buildCheckEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const extra = csv(env.SOS_AGENT_ENV_PASSTHROUGH);
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name, value]) =>
+        value != null &&
+        (BASE_ENV.includes(name) || extra.includes(name)) &&
+        !NEVER_PASS.test(name),
+    ),
+  );
+}
+
 /** A path as a permission-rule specifier: absolute paths take a `//` prefix. */
 function rulePath(p: string): string {
   return p.startsWith("/") ? `/${p}` : p;

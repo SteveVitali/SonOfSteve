@@ -7,6 +7,7 @@ import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
 import { EventEmitter } from "../events.js";
+import { buildCheckEnv } from "./agentSandbox.js";
 import type { CIProvider } from "./ci/ciProvider.js";
 import { createCIProvider } from "./ci/index.js";
 import { type ClaudeResult, runClaude, runClaudeFix, runClaudeReview } from "./claude.js";
@@ -31,8 +32,9 @@ function outputTail(result: { stdout?: string; stderr?: string; message?: string
 /**
  * Run the repo's lint and test commands (argv arrays from the registry, no
  * shell). Async, so the lease heartbeat keeps running during long test suites.
+ * They get no credentials: the agent may have changed what they run.
  */
-async function runLocalChecks(
+export async function runLocalChecks(
   worktreePath: string,
   commands: { lint?: string[]; test_fast?: string[]; test_full?: string[] } | undefined,
   level: "fast" | "full" | "none",
@@ -43,12 +45,17 @@ async function runLocalChecks(
 
   const results: string[] = [];
   let allOk = true;
+  const env = buildCheckEnv();
 
   // Lint (argv arrays from the repo registry, run without a shell)
   if (commands.lint && commands.lint.length > 0) {
     try {
       const [lintBin, ...lintArgs] = commands.lint;
-      const out = await runAsync(lintBin, lintArgs, { cwd: worktreePath, timeoutMs: 10 * 60_000 });
+      const out = await runAsync(lintBin, lintArgs, {
+        cwd: worktreePath,
+        timeoutMs: 10 * 60_000,
+        env,
+      });
       results.push(`Lint: PASS\n${outputTail(out)}`);
     } catch (err: unknown) {
       allOk = false;
@@ -63,7 +70,11 @@ async function runLocalChecks(
   if (testCmd && testCmd.length > 0) {
     try {
       const [testBin, ...testArgs] = testCmd;
-      const out = await runAsync(testBin, testArgs, { cwd: worktreePath, timeoutMs: 30 * 60_000 });
+      const out = await runAsync(testBin, testArgs, {
+        cwd: worktreePath,
+        timeoutMs: 30 * 60_000,
+        env,
+      });
       results.push(`Tests (${level}): PASS\n${outputTail(out)}`);
     } catch (err: unknown) {
       allOk = false;
