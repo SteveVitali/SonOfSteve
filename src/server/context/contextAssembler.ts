@@ -16,6 +16,7 @@
  *   5. Position-aware serialization within shared token budget
  */
 
+import { getCapabilities } from "../../shared/capabilities.js";
 import type { KBScope } from "../../shared/kbTypes.js";
 import { createLogger } from "../../shared/logger.js";
 import type { MemoryConfig } from "../../shared/memoryTypes.js";
@@ -60,7 +61,8 @@ export async function assembleContext(params: AssembleContextParams): Promise<As
   const allowDeep = params.allowDeepEscalation ?? config.deepEscalationEnabled;
 
   // ─── Step 1: Fast Parallel Retrieval ─────────────────────
-  const memoryEnabled = isMemoryEnabled();
+  const capabilities = getCapabilities();
+  const memoryEnabled = isMemoryEnabled() && capabilities.memory.enabled;
   let memoryConfig: MemoryConfig | undefined;
   if (memoryEnabled) {
     try {
@@ -71,11 +73,13 @@ export async function assembleContext(params: AssembleContextParams): Promise<As
   }
 
   const [kbResults, memoryResults, userProfile] = await Promise.all([
-    // KB search — always enabled
-    searchKnowledgeBases({ query: params.query, scopes: params.scopes }).catch((err) => {
-      log.warn("KB search failed in context assembly", { error: (err as Error).message });
-      return [];
-    }),
+    // KB search — only with an embedding key
+    capabilities.knowledge.enabled
+      ? searchKnowledgeBases({ query: params.query, scopes: params.scopes }).catch((err) => {
+          log.warn("KB search failed in context assembly", { error: (err as Error).message });
+          return [];
+        })
+      : Promise.resolve([]),
 
     // Memory search — only if enabled and configured
     memoryEnabled && memoryConfig

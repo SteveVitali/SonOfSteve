@@ -1,3 +1,4 @@
+import { getCapabilities } from "../../shared/capabilities.js";
 import type { KBScope, KBSearchResult } from "../../shared/kbTypes.js";
 import { formatPathBreadcrumb } from "../../shared/kbUtils.js";
 import { createLogger } from "../../shared/logger.js";
@@ -11,6 +12,7 @@ import { queryJobs } from "../jobs/jobService.js";
 import { researchKnowledgeBases, searchKnowledgeBases } from "../kb/kbService.js";
 import type { ContentBlock, LLMProvider, ToolDefinition } from "../llm/index.js";
 import { getMemoryContext } from "../memory/index.js";
+import { withAvailableActions } from "../routing/availability.js";
 import {
   buildActionsPromptSection,
   buildToolsFromConfig,
@@ -46,7 +48,8 @@ function buildSystemPromptAndTools(trusted: boolean): {
 } {
   try {
     // Untrusted senders only see the actions they're allowed to trigger.
-    const config = routingConfigForUser(getRoutingConfig(), trusted);
+    // Nobody sees actions whose module has no key configured.
+    const config = withAvailableActions(routingConfigForUser(getRoutingConfig(), trusted));
     const tools = buildToolsFromConfig(config);
     const actionsSection = buildActionsPromptSection(config);
 
@@ -144,6 +147,7 @@ async function basicKBSearch(query: string, scopes: KBScope[], maxChars: number)
  * pipeline for richer context. Otherwise falls back to basic vector search.
  */
 async function buildKBContext(userMessage: string, scopes: KBScope[]): Promise<string> {
+  if (!getCapabilities().knowledge.enabled) return "(No knowledge base context available)";
   try {
     // Check if the research pipeline should be used
     let researchStrategy: ResearchStrategy | undefined;

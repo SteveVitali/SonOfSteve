@@ -6,6 +6,7 @@
  */
 
 import path from "node:path";
+import { getCapabilities } from "../../shared/capabilities.js";
 import { createLogger } from "../../shared/logger.js";
 import type {
   InteractionEpisode,
@@ -52,6 +53,11 @@ export async function initMemorySystem(config: ServerConfig): Promise<void> {
 
   if (!memoryConfig.enabled) {
     log.info("Memory system disabled via config");
+    return;
+  }
+  const { memory } = getCapabilities();
+  if (!memory.enabled) {
+    log.info("Memory system off", { reason: memory.reason });
     return;
   }
 
@@ -145,7 +151,7 @@ export async function onInteractionComplete(params: {
   taskId?: string;
   researchSessionId?: string;
 }): Promise<void> {
-  if (!memoryConfig?.enabled) return;
+  if (!memoryConfig?.enabled || !initialized) return;
 
   const episodeId = await recordEpisode(params);
 

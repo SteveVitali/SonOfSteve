@@ -30,6 +30,8 @@ function makeApp() {
 }
 
 beforeEach(() => {
+  // These routes need an embedding/LLM key; the calls themselves are mocked.
+  process.env.OPENAI_API_KEY = "test-key";
   stagingDir = join(mkdtempSync(join(tmpdir(), "kb-routes-test-")), "staging");
   mockGetKnowledgeBase.mockResolvedValue({ kb_id: "kb-1" } as KnowledgeBase);
   mockIngest.mockResolvedValue({ job_id: "job-1", status: "processing" } as UploadJob);

@@ -55,6 +55,16 @@ Son of Steve has one owner (`SOS_OWNER_ID`, or `SOS_SLACK_JOB_OWNER` / `SOS_DISC
 - **Thread context** from untrusted people is labeled as information, not instructions, both for routing and in the coding agent's prompt. A job created from a thread with untrusted messages always goes through plan confirmation, so the owner sees the plan before any code runs.
 - The bot never pings `@channel`/`@here`/`@everyone` or groups, and on Discord an `@everyone` or role mention doesn't count as mentioning the bot.
 
+## Which keys you need
+
+One Anthropic key (or a gateway through `SOS_LLM_BASE_URL`) runs the coding pipeline and chat. The modules below are experimental and stay off until they have an OpenAI-compatible key. The web UI says why a module is off, its API answers 503 with the reason, and the router doesn't offer its actions. Restart the server after adding a key.
+
+| Module | Needs |
+|---|---|
+| Knowledge bases | `OPENAI_API_KEY` or `SOS_EMBEDDING_API_KEY` |
+| Research, memory | `OPENAI_API_KEY`, or both `SOS_EMBEDDING_API_KEY` and `SOS_RESEARCH_LLM_API_KEY` |
+| Image generation | `OPENAI_API_KEY` or `SOS_IMAGE_API_KEY` |
+
 ## GitHub Hub (Sync Engine)
 
 The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync. Configuration uses a three-tier precedence: MongoDB settings (from the UI Settings tab) > environment variables > defaults. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Sync starts at server startup, so restart after setting the org in the UI.

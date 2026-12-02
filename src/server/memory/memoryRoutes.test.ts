@@ -127,6 +127,9 @@ function makeEpisode(overrides: Partial<InteractionEpisode> = {}): InteractionEp
   };
 }
 
+// These routes need an embedding/LLM key; the calls themselves are mocked.
+process.env.OPENAI_API_KEY = "test-key";
+
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
   client = new MongoClient(mongod.getUri());

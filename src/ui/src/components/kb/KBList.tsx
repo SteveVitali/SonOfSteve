@@ -15,6 +15,7 @@ import {
 } from "../../api.js";
 import { css } from "../../styles/theme.js";
 import { formatBytes } from "../../utils/format.js";
+import { CapabilityNotice } from "../shared/CapabilityNotice.js";
 import { DropOverlay, useDropZone } from "../shared/DropZone.js";
 import { MiniProgressBar } from "../shared/IndexCard.js";
 import { PageHeader } from "../shared/PageHeader.js";
@@ -352,6 +353,7 @@ export function KBList() {
 
   return (
     <div>
+      <CapabilityNotice name="knowledge" />
       <PageHeader
         title="Knowledge Bases"
         count={kbs.length}

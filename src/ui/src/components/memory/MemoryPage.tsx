@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { CapabilityNotice } from "../shared/CapabilityNotice.js";
 import { EpisodesList } from "./EpisodesList.js";
 import { MemoryBrowser } from "./MemoryBrowser.js";
 import { MemoryConfigEditor } from "./MemoryConfigEditor.js";
@@ -48,6 +49,7 @@ export function MemoryPage() {
 
   return (
     <div>
+      <CapabilityNotice name="memory" />
       {/* Header with sub-tabs */}
       <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 20 }}>
         <h2 style={{ fontSize: 18, fontWeight: 600, margin: 0 }}>Memory</h2>
