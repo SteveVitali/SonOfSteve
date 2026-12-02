@@ -3,7 +3,7 @@
  *
  * Supports three strategies:
  * - "simple": Linear pipeline (analyze → expand → retrieve → evaluate → synthesize)
- * - "deep": Iterative pipeline with IRCoT reasoning loop
+ * - "deep": Iterative pipeline that asks follow-up queries until it has enough
  * - "agent": Delegates to the agent loop (Phase 4)
  *
  * Budget enforcement ensures graceful termination on resource exhaustion.
@@ -169,7 +169,7 @@ export async function runResearchPipeline(
         break;
       }
 
-      // Stage 5: Reasoning (IRCoT)
+      // Stage 5: Reasoning (is this enough? what's missing?)
       checkBudget(audit.getSession(), config);
       const reasonRecorder = audit.startStep("reasoning", iteration);
       const reasoning = await runReasoner(

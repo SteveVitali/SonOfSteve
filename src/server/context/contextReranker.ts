@@ -6,11 +6,8 @@
  * complementarity, deduplication, and whether the assembled context is sufficient
  * to answer the query.
  *
- * Research basis:
- * - RankRAG (NeurIPS 2024): listwise reranking outperforms pointwise for heterogeneous sources
- * - EverMemOS (2026): sufficiency checking enables adaptive depth escalation
- * - CRAG (2024): corrective retrieval triggered by quality assessment
- * - ZeroEntropy production data: LLM listwise of top-10 is optimal for low-QPS, high-value
+ * A single-window listwise rerank by a general LLM, with one sufficiency label
+ * that decides whether to escalate to deep research.
  */
 
 import { createLogger } from "../../shared/logger.js";

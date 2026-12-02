@@ -823,10 +823,10 @@ Returns the active model assignments for all roles (routing, titleGeneration, re
 ```json
 {
   "models": {
-    "routing": { "model": "claude-opus-4.5", "envVar": "SOS_LLM_MODEL" },
-    "titleGeneration": { "model": "claude-opus-4.5", "envVar": "SOS_TITLE_MODEL" },
-    "research": { "model": "claude-opus-4.5", "envVar": "SOS_RESEARCH_LLM_MODEL" },
-    "raptorSummarization": { "model": "claude-opus-4.5", "envVar": "SOS_RAPTOR_MODEL" },
+    "routing": { "model": "claude-sonnet-5-5", "envVar": "SOS_LLM_MODEL" },
+    "titleGeneration": { "model": "claude-sonnet-5-5", "envVar": "SOS_TITLE_MODEL" },
+    "research": { "model": "gpt-4.1-mini", "envVar": "SOS_RESEARCH_LLM_MODEL" },
+    "raptorSummarization": { "model": "gpt-4.1-mini", "envVar": "SOS_RAPTOR_MODEL" },
     "embedding": { "model": "text-embedding-3-small", "envVar": "SOS_EMBEDDING_MODEL" },
     "imageGeneration": { "model": "gpt-image-1", "envVar": "SOS_IMAGE_MODEL" },
     "memory": { "model": "gpt-4.1-mini", "envVar": "SOS_MEMORY_MODEL" },
@@ -1340,7 +1340,7 @@ Triggers an asynchronous RAPTOR tree build for the specified knowledge base. Ret
     "target_cluster_size": 8,
     "min_cluster_size": 5,
     "max_levels": 4,
-    "summary_model": "claude-opus-4.5",
+    "summary_model": "gpt-4.1-mini",
     "max_summary_input_tokens": 4000
   }
 }
