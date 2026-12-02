@@ -7,6 +7,7 @@ import {
   formatPrUrl,
   formatUser,
   formatUserShort,
+  jobRequester,
   relativeTime,
   shortId,
 } from "../../utils/format.js";
@@ -108,8 +109,8 @@ export function JobRow({ job, prStats, onAction }: JobRowProps) {
       >
         <span style={{ ...css.mono, fontSize: 11 }}>{shortId(job.task_id)}</span>
         <Dot />
-        <span title={formatUser(job.requested_by, cache)}>
-          {formatUserShort(job.requested_by, cache)}
+        <span title={formatUser(jobRequester(job), cache)}>
+          {formatUserShort(jobRequester(job), cache)}
         </span>
         <Dot />
         <span>{job.repos_resolved?.join(", ") || job.repo_hint || "\u2014"}</span>

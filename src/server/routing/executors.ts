@@ -120,12 +120,12 @@ function tplCtx(
   };
 }
 
-/** Copy only the named server env vars (for executions that allowlist them). */
 /** Every job goes in the owner's queue; who asked is recorded separately. */
 function jobOwnerOf(ctx: CommandContext): string {
   return ctx.jobOwner || ctx.ownerId;
 }
 
+/** Copy only the named server env vars (for executions that allowlist them). */
 function pickEnv(names: readonly string[] | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const name of names ?? []) {

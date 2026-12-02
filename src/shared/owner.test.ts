@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveDiscordOwner, resolveJobOwner, resolveSlackOwner } from "./owner.js";
+import { jobRequester, resolveDiscordOwner, resolveJobOwner, resolveSlackOwner } from "./owner.js";
 
 describe("resolveJobOwner", () => {
   it("falls back to a fixed ID so web-only setups need no configuration", () => {
@@ -32,5 +32,13 @@ describe("platform owners", () => {
     expect(resolveDiscordOwner({ SOS_OWNER_ID: "D9", SOS_DISCORD_JOB_OWNER: "D2" })).toBe("D2");
     // The Slack alias is not a Discord identity.
     expect(resolveDiscordOwner({ SOS_REQUESTED_BY_SLACK_USER: "U1" })).toBe("");
+  });
+});
+
+describe("jobRequester", () => {
+  it("prefers the chat requester over the shared queue ID", () => {
+    expect(jobRequester({ requested_by: "me", slack_requester: "U5" })).toBe("U5");
+    expect(jobRequester({ requested_by: "me", discord_requester: "D5" })).toBe("D5");
+    expect(jobRequester({ requested_by: "me" })).toBe("me");
   });
 });

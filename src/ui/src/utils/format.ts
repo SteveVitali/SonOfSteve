@@ -34,6 +34,15 @@ export function isSlackId(s: string): boolean {
   return /^U[A-Z0-9]{6,}$/.test(s);
 }
 
+/** Who asked for a job; `requested_by` is the queue every job shares. */
+export function jobRequester(job: {
+  requested_by: string;
+  slack_requester?: string;
+  discord_requester?: string;
+}): string {
+  return job.slack_requester || job.discord_requester || job.requested_by;
+}
+
 export function formatUser(userId: string, cache: Map<string, { displayName: string }>): string {
   if (!isSlackId(userId)) return userId;
   const cached = cache.get(userId);

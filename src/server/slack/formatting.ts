@@ -1,7 +1,8 @@
+import { jobRequester } from "../../shared/owner.js";
 import type { JobDoc } from "../../shared/types.js";
 
 export function fmtQueued(job: JobDoc): string {
-  const userId = job.slack_requester || job.discord_requester || job.requested_by;
+  const userId = jobRequester(job);
   // The job owner may be a plain name (web-only setups), which can't be mentioned.
   const isChatId = /^([UW][A-Z0-9]{6,}|\d{15,})$/.test(userId ?? "");
   const user = userId ? (isChatId ? `<@${userId}>` : userId) : "unknown";

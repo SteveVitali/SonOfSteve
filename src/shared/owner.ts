@@ -1,3 +1,5 @@
+import type { JobDoc } from "./types.js";
+
 /**
  * The one ID all jobs are queued under and workers poll for.
  *
@@ -26,4 +28,11 @@ export function resolveSlackOwner(env: NodeJS.ProcessEnv = process.env): string 
 /** The Discord user ID trusted as the owner; empty = nobody is. */
 export function resolveDiscordOwner(env: NodeJS.ProcessEnv = process.env): string {
   return env.SOS_DISCORD_JOB_OWNER || env.SOS_OWNER_ID || "";
+}
+
+/** Who asked for a job. Not `requested_by`, which is the queue every job shares. */
+export function jobRequester(
+  job: Pick<JobDoc, "requested_by" | "slack_requester" | "discord_requester">,
+): string {
+  return job.slack_requester || job.discord_requester || job.requested_by;
 }
