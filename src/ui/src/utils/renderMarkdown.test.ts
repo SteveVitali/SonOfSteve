@@ -53,6 +53,12 @@ describe("renderMarkdown", () => {
     expect(toHtml("```\na\nb")).toContain("<pre><code>a\nb</code></pre>");
   });
 
+  it("doesn't open a block for a one-line code span", () => {
+    const html = toHtml("```npm test```\n\n**after**");
+    expect(html).not.toContain("<pre>");
+    expect(html).toContain("<strong>after</strong>");
+  });
+
   it("closes a fence only with a fence at least as long", () => {
     expect(toHtml("````\n```\n````\nafter")).toContain("<pre><code>```</code></pre>");
   });

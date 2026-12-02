@@ -13,7 +13,8 @@ const HR_RE = /^-{3,}$/;
 const TABLE_ROW_RE = /^\|(.+)\|\s*$/;
 const TABLE_SEP_RE = /^\|?[\s-:|]+\|[\s-:|]+\|?$/;
 
-const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+// A backtick fence has no backticks after it on the same line.
+const FENCE_RE = /^\s*(`{3,}(?=[^`]*$)|~{3,})/;
 
 type BlockType = "paragraph" | "heading" | "ol" | "ul" | "hr" | "table" | "code";
 
