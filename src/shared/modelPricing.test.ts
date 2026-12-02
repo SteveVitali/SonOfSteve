@@ -28,8 +28,14 @@ describe("computeTokenCost", () => {
     expect(cost("claude-opus-4.5")).toBeCloseTo(30);
   });
 
+  it("prices the default models of the OpenAI-compatible roles", () => {
+    expect(cost("gpt-4.1-mini")).toBeCloseTo(2);
+    expect(cost("gpt-4o-mini-2024-07-18")).toBeCloseTo(0.75);
+    expect(cost("bedrock/amazon.nova-pro-v1:0")).toBeCloseTo(4);
+  });
+
   it("returns null for unknown models", () => {
-    expect(cost("gpt-4.1-mini")).toBeNull();
+    expect(cost("gpt-99")).toBeNull();
     expect(cost("claude-unknown-9")).toBeNull();
   });
 });

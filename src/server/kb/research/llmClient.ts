@@ -6,6 +6,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { createLogger } from "../../../shared/logger.js";
 import { getModelForRole } from "../../../shared/modelConfig.js";
+import { computeTokenCost } from "../../../shared/modelPricing.js";
 import type { LLMCallRecord, ResearchStage } from "../../../shared/researchTypes.js";
 
 const log = createLogger("server:kb:research:llm");
@@ -70,29 +71,6 @@ export interface LLMResponse {
   duration_ms: number;
   cost_usd?: number;
   tool_calls: ToolCall[];
-}
-
-// ─── Cost estimation ────────────────────────────────────────────
-
-const COST_PER_1M: Record<string, { input: number; output: number }> = {
-  "gpt-4o-mini": { input: 0.15, output: 0.6 },
-  "gpt-4o": { input: 2.5, output: 10.0 },
-  "gpt-4-turbo": { input: 10.0, output: 30.0 },
-  "claude-3-5-haiku-latest": { input: 0.8, output: 4.0 },
-  "claude-3-5-sonnet-latest": { input: 3.0, output: 15.0 },
-  "bedrock/amazon.nova-micro-v1:0": { input: 0.035, output: 0.14 },
-  "bedrock/amazon.nova-lite-v1:0": { input: 0.06, output: 0.24 },
-  "bedrock/amazon.nova-pro-v1:0": { input: 0.8, output: 3.2 },
-};
-
-function estimateCost(
-  model: string,
-  promptTokens: number,
-  completionTokens: number,
-): number | undefined {
-  const pricing = COST_PER_1M[model];
-  if (!pricing) return undefined;
-  return (promptTokens * pricing.input + completionTokens * pricing.output) / 1_000_000;
 }
 
 // ─── Client ─────────────────────────────────────────────────────
@@ -203,7 +181,7 @@ export function createResearchLLMClient(overrides?: Partial<LLMClientConfig>): L
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,
       duration_ms,
-      cost_usd: estimateCost(cfg.model, promptTokens, completionTokens),
+      cost_usd: computeTokenCost(cfg.model, promptTokens, completionTokens) ?? undefined,
       tool_calls: toolCalls,
     };
   }

@@ -5,6 +5,7 @@
 
 import { createLogger } from "../../shared/logger.js";
 import type { MemoryConfig } from "../../shared/memoryTypes.js";
+import { DEFAULT_MEMORY_MODEL } from "../../shared/modelConfig.js";
 
 const log = createLogger("server:memory:config");
 
@@ -26,7 +27,7 @@ export function loadMemoryConfig(): MemoryConfig {
     enabled: (process.env.SOS_MEMORY_ENABLED ?? "true") === "true",
 
     // Extraction
-    extraction_model: process.env.SOS_MEMORY_MODEL || "gpt-4.1-mini",
+    extraction_model: process.env.SOS_MEMORY_MODEL || DEFAULT_MEMORY_MODEL,
     extraction_min_turns: optionalInt("SOS_MEMORY_EXTRACTION_MIN_TURNS", 1),
     extraction_skip_actions: (process.env.SOS_MEMORY_EXTRACTION_SKIP_ACTIONS || "no_op")
       .split(",")

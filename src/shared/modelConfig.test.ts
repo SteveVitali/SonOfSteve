@@ -10,6 +10,8 @@ import {
   getProviderSettings,
   getResolvedProviderSettings,
   initModelConfig,
+  mainModelProblems,
+  modelIdProblem,
   type ProviderSettings,
   reloadModelConfig,
   saveModelConfig,
@@ -103,7 +105,7 @@ describe("getProviderSettings", () => {
 });
 
 describe("getResolvedProviderSettings", () => {
-  it("defaults to openai_compatible when nothing is set", () => {
+  it("defaults to anthropic when nothing is set", () => {
     vi.stubEnv("SOS_LLM_PROVIDER", "");
     vi.stubEnv("SOS_LLM_BASE_URL", "");
     vi.stubEnv("SOS_LLM_API_KEY", "");
@@ -111,8 +113,15 @@ describe("getResolvedProviderSettings", () => {
     initModelConfig(configPath);
 
     const resolved = getResolvedProviderSettings();
-    expect(resolved.provider).toBe("openai_compatible");
+    expect(resolved.provider).toBe("anthropic");
     expect(resolved.source.provider).toBe("default");
+  });
+
+  it("treats a base URL with no provider as a gateway", () => {
+    vi.stubEnv("SOS_LLM_PROVIDER", "");
+    vi.stubEnv("SOS_LLM_BASE_URL", "https://gw.example");
+    initModelConfig(configPath);
+    expect(getResolvedProviderSettings().provider).toBe("openai_compatible");
   });
 
   it("file overrides env var", () => {
@@ -155,6 +164,50 @@ describe("getResolvedProviderSettings", () => {
     const resolved = getResolvedProviderSettings();
     expect(resolved.api_key).toBe("sk-anthropic");
     expect(resolved.source.api_key).toBe("env");
+  });
+});
+
+describe("getResolvedProviderSettings for settings not saved yet", () => {
+  it("resolves the given settings instead of the saved ones", () => {
+    vi.stubEnv("SOS_LLM_PROVIDER", "");
+    vi.stubEnv("SOS_LLM_BASE_URL", "");
+    initModelConfig(configPath);
+    expect(getResolvedProviderSettings({ base_url: "https://gw.example" }).provider).toBe(
+      "openai_compatible",
+    );
+    expect(getResolvedProviderSettings().provider).toBe("anthropic");
+  });
+});
+
+describe("modelIdProblem", () => {
+  const check = (id: string) => modelIdProblem(id, "anthropic", {});
+
+  it("accepts Anthropic IDs", () => {
+    expect(check("claude-sonnet-5-5")).toBeNull();
+    expect(check("claude-opus-4-5-20251101")).toBeNull();
+  });
+
+  it("suggests the right ID for dotted, gateway and Bedrock spellings", () => {
+    for (const id of [
+      "claude-sonnet-5.5",
+      "anthropic/claude-sonnet-5-5",
+      "anthropic.claude-sonnet-5-5-v1:0",
+    ])
+      expect(check(id)).toContain('use "claude-sonnet-5-5"');
+    expect(check("gpt-4.1-mini")).toMatch(/isn't a Claude model/);
+  });
+
+  it("leaves gateways and proxies alone", () => {
+    expect(modelIdProblem("claude-sonnet-5.5", "openai_compatible", {})).toBeNull();
+    const proxy = { ANTHROPIC_BASE_URL: "https://proxy.example" };
+    expect(modelIdProblem("claude-sonnet-5.5", "anthropic", proxy)).toBeNull();
+  });
+
+  it("checks only the roles that run on the main provider", () => {
+    const models = { routing: "claude-haiku-5.5", research: "gpt-4.1-mini" };
+    expect(mainModelProblems(models, "anthropic", {})).toEqual([
+      'routing: Anthropic model IDs use hyphens: use "claude-haiku-5-5", not "claude-haiku-5.5"',
+    ]);
   });
 });
 

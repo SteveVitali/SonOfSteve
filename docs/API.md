@@ -846,7 +846,7 @@ Proxies the LiteLLM `/model/info` endpoint to return available chat models. Resu
 **Response:**
 ```json
 {
-  "models": ["claude-opus-4.5", "claude-sonnet-4-20250514", "gpt-4o", ...],
+  "models": ["anthropic/claude-sonnet-5-5", "gpt-4.1-mini", ...],
   "imageModels": ["gpt-image-1", ...],
   "provider": "openai_compatible"
 }
@@ -858,15 +858,21 @@ Proxies the LiteLLM `/model/info` endpoint to return available chat models. Resu
 GET /api/web/model-config
 ```
 
-Returns the current `model-config.yaml` overrides, the resolved model registry, and provider settings.
+Returns the resolved model for each role, the overrides in `model-config.yaml`, and the provider settings. The stored API key is never returned.
 
 **Response:**
 ```json
 {
+  "models": { "routing": { "model": "claude-sonnet-5-5", "source": "default", "envVar": "SOS_LLM_MODEL" } },
+  "overrides": { "research": "gpt-4.1-mini" },
   "path": "/path/to/model-config.yaml",
-  "overrides": { "routing": "claude-opus-4.5" },
-  "registry": { "routing": { "model": "...", ... }, ... },
-  "provider": { "type": "openai_compatible", "baseUrl": "...", "hasKey": true }
+  "provider": { "provider": "anthropic", "api_key_set": false },
+  "providerResolved": {
+    "provider": "anthropic",
+    "base_url": "",
+    "api_key_set": true,
+    "source": { "provider": "default", "base_url": "default", "api_key": "env" }
+  }
 }
 ```
 
@@ -876,17 +882,19 @@ Returns the current `model-config.yaml` overrides, the resolved model registry, 
 PUT /api/web/model-config
 ```
 
-Writes model overrides to `model-config.yaml`. Provider settings are also saved.
+Writes model overrides and provider settings to `model-config.yaml`. Model changes apply right away; provider settings apply when the server restarts. Leave `api_key` out to keep the stored key, or send `null` to clear it.
 
 **Body:**
 ```json
 {
-  "overrides": { "routing": "claude-opus-4.5", "research": "gpt-4o" },
-  "provider": { "type": "openai_compatible", "baseUrl": "http://localhost:4000" }
+  "overrides": { "routing": "claude-sonnet-5-5", "research": "gpt-4.1-mini" },
+  "provider": { "provider": "openai_compatible", "base_url": "http://localhost:4000" }
 }
 ```
 
-**Response (200):** `{ "ok": true, "registry": { ... } }`
+**Response (200):** `{ "ok": true, "models": { ... } }`
+
+**Response (400):** a routing or title model that Anthropic's API won't accept, such as `claude-sonnet-5.5` (checked only when the main provider is Anthropic).
 
 ### Reload Model Config
 
@@ -896,7 +904,7 @@ POST /api/web/model-config/reload
 
 Force-reloads model config from disk.
 
-**Response (200):** `{ "ok": true, "registry": { ... } }`
+**Response (200):** `{ "ok": true, "models": { ... } }`
 
 ---
 
@@ -1206,7 +1214,7 @@ Runs the advanced RAG research pipeline on a query against selected knowledge ba
   "query": "how does the auth module handle rate limiting?",
   "scopes": ["chat", "all"],
   "strategy": "deep",
-  "config_overrides": { "max_iterations": 2, "model": "gpt-4o" },
+  "config_overrides": { "max_iterations": 2, "model": "gpt-4.1-mini" },
   "owner": "default"
 }
 ```
