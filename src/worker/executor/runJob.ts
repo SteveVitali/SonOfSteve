@@ -259,7 +259,7 @@ export async function runJob(
 
     if (!resolved) {
       throw new Error(
-        "Could not resolve a repository. Please specify repo=<id> in your request. " +
+        "Could not tell which repository this is about. Name one of them in your request. " +
           `Available repos: ${[...registry.repos.keys()].join(", ")}`,
       );
     }
