@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -82,5 +82,100 @@ describe("runClaude (fake claude on PATH)", () => {
     const result = await runClaude(fake.dir, "task", repo);
     expect(result.success).toBe(true);
     expect(result.resultText).toBe("Final summary: fixed it.");
+  });
+});
+
+describe("Claude stream parsing", () => {
+  let fake: FakeCli;
+
+  beforeEach(() => {
+    fake = installFakeCli({ claude: {} });
+  });
+  afterEach(() => fake.restore());
+
+  /** Replace the fake `claude` with one that writes these chunks separately. */
+  function emit(chunks: Buffer[], exitCode = 0): void {
+    const parts = chunks.map((c) => c.toString("base64"));
+    const file = path.join(fake.dir, "bin", "claude");
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
+require("node:fs").readFileSync(0);
+const parts = ${JSON.stringify(parts)};
+(async () => {
+  for (const p of parts) {
+    process.stdout.write(Buffer.from(p, "base64"));
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  process.exitCode = ${exitCode};
+})();
+`,
+    );
+    chmodSync(file, 0o755);
+  }
+  const line = (o: unknown) => `${JSON.stringify(o)}\n`;
+  const result = (extra: object = {}) =>
+    line({ type: "result", subtype: "success", result: "Done.", ...extra });
+
+  it("keeps characters whole when a chunk ends in the middle of one", async () => {
+    const bytes = Buffer.from(result({ result: "Fixed the café 🤖 bug." }));
+    const cut = bytes.indexOf(Buffer.from("🤖")) + 2;
+    emit([bytes.subarray(0, cut), bytes.subarray(cut)]);
+    const r = await runClaude(fake.dir, "task", repo);
+    expect(r.resultText).toBe("Fixed the café 🤖 bug.");
+  });
+
+  it("joins lines split across chunks and reads a last line without a newline", async () => {
+    const text = result({ num_turns: 4, total_cost_usd: 0.5 }).trimEnd();
+    emit([Buffer.from(text.slice(0, 20)), Buffer.from(text.slice(20))]);
+    const r = await runClaude(fake.dir, "task", repo);
+    expect(r).toMatchObject({ success: true, resultText: "Done.", num_turns: 4, cost_usd: 0.5 });
+  });
+
+  it("reads usage, model and timing, nested or at the top level", async () => {
+    emit([
+      Buffer.from(line({ type: "system", subtype: "init", model: "claude-x" })),
+      Buffer.from(result({ usage: { input_tokens: 7, output_tokens: 3 }, duration_ms: 12 })),
+    ]);
+    expect(await runClaude(fake.dir, "task", repo)).toMatchObject({
+      model: "claude-x",
+      input_tokens: 7,
+      output_tokens: 3,
+      duration_ms: 12,
+    });
+    emit([Buffer.from(result({ input_tokens: 9, output_tokens: 1, cost_usd: 0.1 }))]);
+    expect(await runClaude(fake.dir, "task", repo)).toMatchObject({
+      input_tokens: 9,
+      output_tokens: 1,
+      cost_usd: 0.1,
+    });
+  });
+
+  it("survives lines that aren't JSON, and unknown events", async () => {
+    emit([
+      Buffer.from("warning: something\nnull\n[1]\n{broken\n"),
+      Buffer.from(line({ type: "new_event", data: 1 })),
+      Buffer.from(result()),
+    ]);
+    const r = await runClaude(fake.dir, "task", repo);
+    expect(r).toMatchObject({ success: true, resultText: "Done." });
+    expect(r.fullText).toContain("warning: something");
+  });
+
+  it("fails a run whose result is an error, even with exit code 0", async () => {
+    emit([Buffer.from(result({ is_error: true, result: "Credit balance is too low" }))]);
+    const r = await runClaude(fake.dir, "task", repo);
+    expect(r.success).toBe(false);
+    expect(r.summary).toContain("Credit balance is too low");
+  });
+
+  it("fails on a non-zero exit code and when there is no output at all", async () => {
+    emit([Buffer.from(result())], 1);
+    expect((await runClaude(fake.dir, "task", repo)).success).toBe(false);
+    emit([], 2);
+    expect(await runClaude(fake.dir, "task", repo)).toMatchObject({
+      success: false,
+      summary: "Claude exited with code 2",
+    });
   });
 });
