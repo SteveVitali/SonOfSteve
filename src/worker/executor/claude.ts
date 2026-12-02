@@ -692,6 +692,12 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
     });
     child.stdin?.end(prompt);
     const logStream = createWriteStream(logPath, { encoding: "utf-8" });
+    logStream.on("error", (err) => {
+      log.warn("Could not write the Claude log", { logPath, error: err.message });
+    });
+    // Resolve only once the log is flushed: callers may read it or remove the
+    // worktree right away. `end` calls back on failure too, so this never hangs.
+    const finish = (result: ClaudeResult) => logStream.end(() => resolve(result));
     const textChunks: string[] = [];
     let resultText = "";
     let settled = false;
@@ -822,13 +828,12 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
       abortSignal?.removeEventListener("abort", onAbort);
       clearTimeout(timer);
       clearInterval(heartbeat);
-      logStream.end();
       const reason =
         (err as NodeJS.ErrnoException).code === "ENOENT"
           ? "Claude Code CLI (`claude`) not found on PATH"
           : `Failed to start Claude Code: ${err.message}`;
       log.error(reason, { error: err.message });
-      resolve({
+      finish({
         success: false,
         summary: reason,
         fullText: "",
@@ -845,7 +850,6 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
       clearTimeout(timer);
       clearInterval(heartbeat);
       if (lineBuf) processLine(lineBuf);
-      logStream.end();
       process.stdout.write("\n");
 
       const fullText = textChunks.join("");
@@ -857,7 +861,7 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
         summary_len: summary.length,
       });
 
-      resolve({
+      finish({
         success,
         summary,
         fullText,
