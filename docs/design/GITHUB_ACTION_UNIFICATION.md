@@ -1,7 +1,8 @@
 # GitHub Action Unification — Design Document
 
+> Written together with coding agents in March 2026 and kept as a record. It may not match the current code; see [ARCHITECTURE](../ARCHITECTURE.md).
+
 > **Status:** ✅ Implemented
-> **Author:** Steve + Cascade
 > **Date:** 2026-03-05
 > **Revised:** 2026-03-05 — Inline recaps only, no gh CLI fallback, PR body caching
 > **Depends on:** [GITHUB_HUB_DESIGN.md](./GITHUB_HUB_DESIGN.md) (Phase 4, items marked incomplete)

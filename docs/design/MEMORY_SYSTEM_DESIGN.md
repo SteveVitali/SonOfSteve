@@ -1,7 +1,8 @@
 # Persistent Agent Memory System — Design Specification
 
+> Written together with coding agents in March 2026 and kept as a record. It may not match the current code; see [ARCHITECTURE](../ARCHITECTURE.md).
+
 > **Status**: Implemented (Phases 1–7 complete). See `src/server/memory/` and `src/shared/memoryTypes.ts`.
-> **Authors**: Steve Vitali + Cascade AI
 > **Date**: March 2026
 
 ---

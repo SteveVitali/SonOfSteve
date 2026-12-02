@@ -1,44 +1,63 @@
-# Security Policy
+# Security
 
-## Reporting a Vulnerability
+Son of Steve lets chat messages start jobs that run a coding agent on your machine and push code. Read this before you connect it to a shared channel.
 
-If you discover a security vulnerability in Son of Steve, please report it responsibly.
+## Reporting a vulnerability
 
-**Do NOT open a public GitHub issue for security vulnerabilities.**
+Use **[private vulnerability reporting](https://github.com/SteveVitali/SonOfSteve/security/advisories/new)** on GitHub. Please don't open a public issue.
 
-Instead, please email **security@sonofsteve.dev** (or open a [private security advisory](https://github.com/SteveVitali/son-of-steve/security/advisories/new) on GitHub).
+Say what's wrong, how to reproduce it, and what an attacker gains. This is a one-person project, so there's no guaranteed response time. Only the latest version gets fixes.
 
-Include:
-- A description of the vulnerability
-- Steps to reproduce
-- Potential impact
-- Suggested fix (if any)
+## Who is trusted
 
-## Response Timeline
+| Who or what | Trusted to | Not trusted to |
+|---|---|---|
+| The owner (`SOS_OWNER_ID`, `SOS_SLACK_JOB_OWNER`, `SOS_DISCORD_JOB_OWNER`) | Everything | |
+| People in `SOS_ALLOWED_USERS` | Start jobs and use every action | Read the owner's memory |
+| Everyone else in chat | Chat, rate-limited | Start jobs, or see jobs, knowledge bases or memory |
+| Holders of the web token | Everything the owner can do in the UI, including changing settings | |
+| Holders of the internal API token | Claim jobs and report results | |
+| Repo owners, org members and collaborators | Steer a respond-to-comments job through PR comments (`SOS_PR_COMMENT_AUTHORS`) | |
+| Repository content, PR text, uploaded documents, retrieved text | Nothing: treated as information | Give instructions |
+| The coding agent | Edit its worktree and run sandboxed commands | Read credentials, or reach other hosts |
 
-- **Acknowledgment**: Within 48 hours
-- **Initial assessment**: Within 1 week
-- **Fix or mitigation**: Dependent on severity, but we aim for 30 days for critical issues
+Telling an LLM that text is untrusted lowers the risk of prompt injection; it doesn't remove it. The controls that don't depend on the model are the sandbox, the environment allowlist, owner-only actions, and your review of the pull request.
 
-## Security Considerations
+## What protects you
 
-Son of Steve executes CLI commands (Claude Code, git, gh) on the host machine. Operators should be aware of the following:
+- **Agent containment.** Claude Code runs with an allowlisted environment and its Bash sandbox: writes stay in the worktree and package caches, network access is limited to package registries and GitHub, and credential directories can't be read. It loads no settings, hooks or MCP servers from the checked-out branch. If the sandbox can't start, the run fails. See [Agent containment](docs/CONFIGURATION.md#agent-containment).
+- **Chat.** Actions with side effects are owner-only by default. See [Who can do what](docs/CONFIGURATION.md#who-can-do-what-in-slack-and-discord).
+- **Mixed threads.** Jobs from threads that include untrusted people wait for you to confirm a plan.
+- **Network.** The server listens on `127.0.0.1`. Every `/api` route needs a token except the health check and generated images, whose random IDs can't be guessed.
+- **Output.** PR text, reviews and replies are scrubbed of known token formats and of the values of secret-looking environment variables.
 
-- **Worker processes run with the permissions of the host user.** Do not run workers as root.
-- **The coding agent is contained, not trusted.** Claude Code runs with an environment allowlist, the Bash sandbox (writes limited to the worktree, network limited to package registries and GitHub, credential directories unreadable), and no settings or MCP servers from the checked-out branch. See [Agent containment](docs/CONFIGURATION.md#agent-containment). `SOS_AGENT_PERMISSIONS=bypass` turns this off; use it only inside a disposable VM with nothing worth stealing.
-- **PR comments are instructions.** By default only repo owners, org members and collaborators can steer a respond-to-comments job (`SOS_PR_COMMENT_AUTHORS`).
-- **Chat is untrusted by default.** Only the owner and `SOS_ALLOWED_USERS` can trigger jobs and other side effects from Slack or Discord; everyone else can only chat, rate-limited, without access to jobs, the knowledge base or memory. See [Who can do what](docs/CONFIGURATION.md#who-can-do-what-in-slack-and-discord).
-- **`SOS_INTERNAL_API_TOKEN`** is a shared secret between the server and workers. Treat it like a password.
-- **Slack tokens** (`SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`) should be stored securely and never committed to version control.
-- **MongoDB credentials** should use authentication and, for Atlas, IP allowlisting.
-- **The server listens on `127.0.0.1` by default** (`SOS_SERVER_HOST`). Every `/api/web` and `/api/worker` route needs a token; give the web UI its own (`SOS_WEB_TOKEN`) so browsers never hold the worker token. Tokens are compared in constant time, and `?token=` is accepted only for EventSource streams.
-- **Web UI basic auth** (`WEB_BASIC_AUTH_USER` / `WEB_BASIC_AUTH_PASS`) adds a second layer in front of the token; it never replaces it. Set both or neither (a half-set pair is a startup error). If you expose the server beyond localhost, use both, behind TLS.
-- **Generated images** (`/api/web/images/<id>`) are served without a token so `<img>` tags and chat unfurls work; IDs are random UUIDv4s and can't be enumerated.
-- **Stored provider API keys** are write-only in the web UI: the API reports whether one is set, never its value.
-- The `.env` file is gitignored by default — keep it that way.
+## What doesn't
 
-## Supported Versions
+- Tests and install scripts of a repository you register run on the worker's machine. The lint and test commands the worker runs itself get no credentials, but they are not sandboxed. Register only repositories you trust, or [run workers in a container or VM](docs/CONFIGURATION.md#workers-in-a-container-or-vm).
+- `SOS_AGENT_PERMISSIONS=bypass` turns containment off.
+- MCP servers you configure run outside the sandbox with whatever access you give them.
+- `SOS_ENABLE_SHELL_ACTIONS=true` lets routing actions run commands you define.
+- There is no per-user isolation: one server has one owner.
 
-| Version | Supported |
-|---------|-----------|
-| 0.x     | ✅ Current |
+## What leaves your machine
+
+| Component | Goes to | What | Needed? |
+|---|---|---|---|
+| Coding jobs | Anthropic, through Claude Code | Files the agent reads, task text, attachments | Yes |
+| Routing and titles | Your LLM provider | Messages, thread context, recent job summaries | For chat |
+| Git and pull requests | GitHub | Code, PR text, comments | Yes |
+| Knowledge bases | Your embedding provider | Document chunks and queries | Off without a key |
+| Research, memory, context | Your OpenAI-compatible provider | Conversation excerpts, stored facts, document chunks | Off without a key |
+| Image generation | Your image provider | Prompts | Off without a key |
+| GitHub sync | GitHub | Read-only API requests | Off without an org |
+
+Jobs, conversations, memory and indexes are stored in your MongoDB and on local disk.
+
+## Checklist for a shared deployment
+
+1. Set `SOS_WEB_TOKEN`, so browsers never hold the worker token.
+2. Keep `SOS_SERVER_HOST` on loopback, or add TLS and basic auth in front.
+3. Set `SOS_ALLOWED_CHANNELS`, and keep `SOS_ALLOWED_USERS` short.
+4. Give workers a fine-grained GitHub token for the registered repositories only, and protect your default branches.
+5. Don't run workers as root. Prefer a container or VM.
+6. Require a password on MongoDB if it isn't on the same machine.

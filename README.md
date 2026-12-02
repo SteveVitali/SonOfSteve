@@ -254,11 +254,11 @@ Workers claim jobs atomically with a lease. Heartbeats extend the lease every 15
 - **[docs/SLACK_SETUP.md](docs/SLACK_SETUP.md)** — Slack app creation, LLM routing, thread context & attachments
 - **[docs/DISCORD_SETUP.md](docs/DISCORD_SETUP.md)** — Discord bot creation, gateway intents, invite setup
 - **[docs/API.md](docs/API.md)** — HTTP API reference for worker and web endpoints
-- **[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)** — development setup, conventions, and how to add features
-- **[docs/RESEARCH_PIPELINE_DESIGN.md](docs/RESEARCH_PIPELINE_DESIGN.md)** — advanced RAG research pipeline design (strategies, stages, RAPTOR, agent, audit logging)
-- **[docs/GITHUB_HUB_DESIGN.md](docs/GITHUB_HUB_DESIGN.md)** — GitHub Hub sync engine design (chunked backfill, rate limiting, MongoDB cache, REST API)
-- **[docs/MEMORY_SYSTEM_DESIGN.md](docs/MEMORY_SYSTEM_DESIGN.md)** — persistent memory system design (interaction episodes, fact extraction, signal collection, reflection, memory evolution)
-- **[docs/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md](docs/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md)** — unified context assembly layer design (parallel KB + Memory retrieval, LLM reranker, sufficiency evaluation, deep escalation)
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — development setup, conventions, and how to add features
+- **[docs/design/RESEARCH_PIPELINE_DESIGN.md](docs/design/RESEARCH_PIPELINE_DESIGN.md)** — advanced RAG research pipeline design (strategies, stages, RAPTOR, agent, audit logging)
+- **[docs/design/GITHUB_HUB_DESIGN.md](docs/design/GITHUB_HUB_DESIGN.md)** — GitHub Hub sync engine design (chunked backfill, rate limiting, MongoDB cache, REST API)
+- **[docs/design/MEMORY_SYSTEM_DESIGN.md](docs/design/MEMORY_SYSTEM_DESIGN.md)** — persistent memory system design (interaction episodes, fact extraction, signal collection, reflection, memory evolution)
+- **[docs/design/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md](docs/design/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md)** — unified context assembly layer design (parallel KB + Memory retrieval, LLM reranker, sufficiency evaluation, deep escalation)
 
 ---
 

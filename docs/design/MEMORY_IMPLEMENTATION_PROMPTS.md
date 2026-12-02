@@ -1,5 +1,7 @@
 # Memory System Implementation — Agent Session Prompts
 
+> Written together with coding agents in March 2026 and kept as a record. It may not match the current code; see [ARCHITECTURE](../ARCHITECTURE.md).
+
 > **Status**: Historical — all sessions have been executed and the memory system is fully implemented (see `docs/MEMORY_SYSTEM_DESIGN.md`, Phases 1–7 complete). Retained as a record of the implementation process.
 >
 > Copy-paste each prompt into a fresh agent session. Execute in order.
