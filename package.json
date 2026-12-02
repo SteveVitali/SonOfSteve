@@ -11,6 +11,7 @@
     "build:server": "tsc",
     "build:ui": "vite build --config src/ui/vite.config.ts",
     "start": "npm run build:ui && npm run server",
+    "doctor": "tsx src/doctor/index.ts",
     "server": "tsx src/server/index.ts",
     "worker": "tsx src/worker/index.ts",
     "dev": "concurrently -n server,worker,ui \"SOS_WORKER_PROCESSES=0 npm run server\" \"npm run worker\" \"npm run dev:ui\"",

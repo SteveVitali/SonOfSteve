@@ -115,6 +115,7 @@ cp repo-registry.example.yaml repo-registry.yaml
 ### 4. Run
 
 ```bash
+npm run doctor   # checks your setup and says what to fix
 npm start
 ```
 
