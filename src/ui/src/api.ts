@@ -885,7 +885,14 @@ export interface RaptorStatus {
   build_duration_ms?: number;
   last_built?: string;
   build_started_at?: string;
-  error?: string;
+  /** Build progress, set while `building` is true. */
+  current_level?: number;
+  estimated_total_levels?: number;
+  clusters_completed?: number;
+  clusters_total?: number;
+  phase?: string;
+  /** Why the last build failed. */
+  error_message?: string;
 }
 
 export async function getRaptorStatus(kbId: string): Promise<{ status: RaptorStatus }> {

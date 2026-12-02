@@ -58,5 +58,4 @@ For anything large, open an issue first. Security problems go through [SECURITY.
 ## Good first contributions
 
 - A CI provider besides GitHub Actions.
-- Type errors in the web UI: `npx tsc --noEmit -p src/ui` still reports some.
 - Routing eval cases for phrasings that go wrong.

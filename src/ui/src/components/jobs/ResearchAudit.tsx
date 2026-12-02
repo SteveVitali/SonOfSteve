@@ -162,10 +162,10 @@ export function ResearchAudit({ taskId }: { taskId: string }) {
                                 {step.llm_calls.length !== 1 ? "s" : ""}
                               </span>
                             ) : null}
-                            {step.retrievals?.length ? (
+                            {step.retrieval_calls?.length ? (
                               <span style={{ color: "var(--fg2)", fontSize: 11 }}>
-                                {step.retrievals.length} retrieval
-                                {step.retrievals.length !== 1 ? "s" : ""}
+                                {step.retrieval_calls.length} retrieval
+                                {step.retrieval_calls.length !== 1 ? "s" : ""}
                               </span>
                             ) : null}
                           </div>
@@ -181,9 +181,7 @@ export function ResearchAudit({ taskId }: { taskId: string }) {
                                 overflow: "hidden",
                               }}
                             >
-                              {typeof step.output === "string"
-                                ? step.output.slice(0, 300)
-                                : JSON.stringify(step.output, null, 2).slice(0, 300)}
+                              {JSON.stringify(step.output, null, 2).slice(0, 300)}
                             </pre>
                           )}
                         </div>
