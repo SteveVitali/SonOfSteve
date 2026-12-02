@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -68,9 +68,19 @@ describe("runClaude (fake claude on PATH)", () => {
       const result = await runClaude(fake.dir, "task", repo);
       expect(result.success).toBe(false);
       expect(result.summary).toMatch(/not found on PATH/);
+      // The log is flushed before the run resolves, so cleanup right after is safe.
+      expect(existsSync(result.logPath)).toBe(true);
     } finally {
       process.env.PATH = oldPath;
       rmSync(emptyBin, { recursive: true, force: true });
     }
+  });
+
+  it("still finishes when the log file cannot be written", async () => {
+    // A directory where the log file should go makes the stream fail to open.
+    mkdirSync(path.join(fake.dir, ".sonofsteve", "claude.log"), { recursive: true });
+    const result = await runClaude(fake.dir, "task", repo);
+    expect(result.success).toBe(true);
+    expect(result.resultText).toBe("Final summary: fixed it.");
   });
 });
