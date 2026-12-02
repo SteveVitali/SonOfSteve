@@ -1,7 +1,8 @@
 # Advanced RAG Research Pipeline — Design Document
 
+> Written together with coding agents in March 2026 and kept as a record. It may not match the current code; see [ARCHITECTURE](../ARCHITECTURE.md).
+
 > **Status:** ✅ Implemented
-> **Author:** Steve + Human
 > **Date:** 2026-03-03
 > **Last Updated:** 2026-03-04
 

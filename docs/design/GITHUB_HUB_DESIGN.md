@@ -1,7 +1,8 @@
 # GitHub Hub — Design Document
 
+> Written together with coding agents in March 2026 and kept as a record. It may not match the current code; see [ARCHITECTURE](../ARCHITECTURE.md).
+
 > **Status:** Implemented
-> **Author:** Steve + Cascade
 > **Date:** 2026-03-04
 > **Revised:** 2026-03-04 — REST-only, deterministic chunking, backfill system, sync transparency UI
 
@@ -566,7 +567,7 @@ SOS_GITHUB_SYNC_HOT_INTERVAL=600         # Seconds between hot tier syncs (defau
 SOS_GITHUB_SYNC_WARM_INTERVAL=3600       # Seconds between warm tier syncs (default: 3600)
 ```
 
-> **Note (superseded):** the hot-sync default has since been changed to `900` seconds — see [CONFIGURATION.md](CONFIGURATION.md#github-hub-sync-engine) for current defaults.
+> **Note (superseded):** the hot-sync default has since been changed to `900` seconds — see [CONFIGURATION.md](../CONFIGURATION.md#github-hub-sync-engine) for current defaults.
 
 ### 6.3 UI-Overridable Settings
 
