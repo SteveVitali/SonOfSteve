@@ -1,5 +1,6 @@
 import "dotenv/config";
 import os from "node:os";
+import { localWorkerChecks } from "../doctor/checks.js";
 import { createLogger } from "../shared/logger.js";
 import { WorkerApiClient } from "./apiClient.js";
 import { loadWorkerConfig } from "./config.js";
@@ -15,6 +16,12 @@ async function main() {
 
   // Initialize the shared worktree pool
   worktreePool.init(config.workspaceRoot);
+
+  // Say up front what would make every job fail (missing CLI, sign-in, registry…).
+  for (const check of localWorkerChecks()) {
+    if (check.status !== "ok")
+      log.warn(`Setup problem: ${check.name}`, { status: check.status, detail: check.detail });
+  }
 
   // Generate a unique process-level worker ID
   const processWorkerId = `${config.nodeId}-pid${process.pid}`;
