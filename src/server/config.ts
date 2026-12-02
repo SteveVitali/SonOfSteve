@@ -62,6 +62,7 @@ export function resolveLlmProvider(
 }
 
 export function loadServerConfig() {
+  resolveLlmProvider(); // exits on an unknown SOS_LLM_PROVIDER
   const internalApiToken = required("SOS_INTERNAL_API_TOKEN");
   const webBasicAuthUser = process.env.WEB_BASIC_AUTH_USER || undefined;
   const webBasicAuthPass = process.env.WEB_BASIC_AUTH_PASS || undefined;
@@ -92,9 +93,6 @@ export function loadServerConfig() {
     discordNotifyUser: process.env.SOS_DISCORD_NOTIFY_USER || "",
     webBasicAuthUser,
     webBasicAuthPass,
-    llmProvider: resolveLlmProvider(),
-    llmApiKey: process.env.SOS_LLM_API_KEY || process.env.ANTHROPIC_API_KEY || "",
-    llmBaseUrl: process.env.SOS_LLM_BASE_URL || "",
     maxThreadMessages: optionalInt("SOS_MAX_THREAD_MESSAGES", 20),
     maxAttachmentSizeMb: optionalInt("SOS_MAX_ATTACHMENT_SIZE_MB", 10),
     workspaceRoot: process.env.SOS_WORKSPACE_ROOT || "",

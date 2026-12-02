@@ -26,7 +26,7 @@
  * │ embedding            │ text-embedding-3-small       │ SOS_EMBEDDING_MODEL              │
  * │ imageGeneration      │ gpt-image-1                  │ SOS_IMAGE_MODEL                  │
  * │ memory               │ gpt-4.1-mini                 │ SOS_MEMORY_MODEL                 │
- * │ context              │ gpt-4.1-mini                 │ SOS_CONTEXT_LLM_API_KEY (model)  │
+ * │ context              │ gpt-4.1-mini                 │ SOS_CONTEXT_MODEL                │
  * └──────────────────────┴──────────────────────────────┴──────────────────────────────────┘
  */
 
@@ -34,13 +34,14 @@ import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:
 import { dirname } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { createLogger } from "./logger.js";
+import { normalizeModelId } from "./modelPricing.js";
 
 const log = createLogger("shared:modelConfig");
 
 // ─── Types ──────────────────────────────────────────────────────
 
 export interface ModelRole {
-  /** The resolved model identifier (e.g. "claude-sonnet-4-20250514") */
+  /** The resolved model identifier (e.g. "claude-sonnet-5-5") */
   model: string;
   /** Human-readable description of what this role does */
   description: string;
@@ -90,7 +91,7 @@ const DEFAULT_ROUTING_MODEL = "claude-sonnet-5-5";
 const DEFAULT_RESEARCH_MODEL = "gpt-4.1-mini";
 const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
 const DEFAULT_IMAGE_MODEL = "gpt-image-1";
-const DEFAULT_MEMORY_MODEL = "gpt-4.1-mini";
+export const DEFAULT_MEMORY_MODEL = "gpt-4.1-mini";
 const DEFAULT_CONTEXT_MODEL = "gpt-4.1-mini";
 
 const VALID_ROLES: ModelRoleName[] = [
@@ -127,6 +128,8 @@ export function generateDefaultModelConfig(): string {
     "# raptorSummarization: (inherits research)    # Env: SOS_RAPTOR_MODEL",
     `# embedding: ${DEFAULT_EMBEDDING_MODEL}       # Env: SOS_EMBEDDING_MODEL`,
     `# imageGeneration: ${DEFAULT_IMAGE_MODEL}            # Env: SOS_IMAGE_MODEL`,
+    `# memory: ${DEFAULT_MEMORY_MODEL}                    # Env: SOS_MEMORY_MODEL`,
+    `# context: ${DEFAULT_CONTEXT_MODEL}                   # Env: SOS_CONTEXT_MODEL`,
     "",
   ].join("\n");
 }
@@ -252,20 +255,23 @@ export function getProviderSettings(): ProviderSettings {
 }
 
 /**
- * Get the resolved provider settings (YAML > env > default).
+ * Get the resolved provider settings (YAML > env > default). With no provider
+ * set, a base URL means an OpenAI-compatible gateway; otherwise it's Anthropic.
  */
-export function getResolvedProviderSettings(): ResolvedProviderSettings {
-  const fileProvider = cachedProvider.provider;
+export function getResolvedProviderSettings(
+  file: ProviderSettings = cachedProvider,
+): ResolvedProviderSettings {
+  const fileProvider = file.provider;
   const envProvider = process.env.SOS_LLM_PROVIDER as LLMProviderType | undefined;
-  const provider = fileProvider || envProvider || "openai_compatible";
-  const providerSource = fileProvider ? "file" : envProvider ? "env" : "default";
-
-  const fileBaseUrl = cachedProvider.base_url;
+  const fileBaseUrl = file.base_url;
   const envBaseUrl = process.env.SOS_LLM_BASE_URL;
   const base_url = fileBaseUrl || envBaseUrl || "";
+  const provider = fileProvider || envProvider || (base_url ? "openai_compatible" : "anthropic");
+  const providerSource = fileProvider ? "file" : envProvider ? "env" : "default";
+
   const baseUrlSource = fileBaseUrl ? "file" : envBaseUrl ? "env" : "default";
 
-  const fileApiKey = cachedProvider.api_key;
+  const fileApiKey = file.api_key;
   const envApiKey = process.env.SOS_LLM_API_KEY || process.env.ANTHROPIC_API_KEY;
   const api_key = fileApiKey || envApiKey || "";
   const apiKeySource = fileApiKey ? "file" : envApiKey ? "env" : "default";
@@ -335,6 +341,39 @@ export function reloadModelConfig(): void {
   log.info("Model config reloaded", {
     overrides: Object.keys(cachedOverrides),
     provider: cachedProvider.provider || "(not set)",
+  });
+}
+
+/**
+ * Why Anthropic's API won't accept a model ID, or null if it looks right.
+ * Gateways and proxies (ANTHROPIC_BASE_URL) define their own names, so those
+ * aren't checked.
+ */
+export function modelIdProblem(
+  model: string,
+  provider: LLMProviderType,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (provider !== "anthropic" || env.ANTHROPIC_BASE_URL) return null;
+  const suggestion = normalizeModelId(model);
+  if (!suggestion.startsWith("claude-"))
+    return `"${model}" isn't a Claude model, and no gateway is configured (SOS_LLM_BASE_URL)`;
+  if (suggestion !== model)
+    return `Anthropic model IDs use hyphens: use "${suggestion}", not "${model}"`;
+  return null;
+}
+
+/** Problems with the models that run on the main provider (routing and titles). */
+export function mainModelProblems(
+  models: Partial<Record<ModelRoleName, string>>,
+  provider: LLMProviderType,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  return (["routing", "titleGeneration"] as const).flatMap((role) => {
+    const value: unknown = models[role]; // may come straight from a request body
+    const model = typeof value === "string" ? value.trim() : "";
+    const problem = model ? modelIdProblem(model, provider, env) : null;
+    return problem ? [`${role}: ${problem}`] : [];
   });
 }
 

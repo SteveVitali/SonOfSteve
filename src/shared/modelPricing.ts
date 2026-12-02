@@ -1,6 +1,6 @@
 /**
  * Model pricing lookup for cost estimation.
- * Prices are per token in USD, from public Anthropic pricing (2026-12).
+ * Prices are per token in USD, from public pricing (2026-12).
  * Used only as a fallback when the provider doesn't report a cost (Claude
  * Code reports `total_cost_usd` itself).
  */
@@ -45,6 +45,15 @@ const FAMILY_PRICES: Record<string, ModelPrice> = {
   "claude-3-5-haiku": perMTok(0.8, 4),
   "claude-3-opus": perMTok(15, 75),
   "claude-3-haiku": perMTok(0.25, 1.25),
+  // Common models for the OpenAI-compatible roles (research, memory, context).
+  "gpt-4-1": perMTok(2, 8),
+  "gpt-4-1-mini": perMTok(0.4, 1.6),
+  "gpt-4-1-nano": perMTok(0.1, 0.4),
+  "gpt-4o": perMTok(2.5, 10),
+  "gpt-4o-mini": perMTok(0.15, 0.6),
+  "amazon.nova-micro": perMTok(0.035, 0.14),
+  "amazon.nova-lite": perMTok(0.06, 0.24),
+  "amazon.nova-pro": perMTok(0.8, 3.2),
 };
 
 const FAMILIES_LONGEST_FIRST = Object.keys(FAMILY_PRICES).sort((a, b) => b.length - a.length);
