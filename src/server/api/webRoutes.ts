@@ -10,6 +10,7 @@ import {
   getModelRegistry,
   getProviderSettings,
   getResolvedProviderSettings,
+  mainModelProblems,
   type ProviderSettings,
   reloadModelConfig,
   saveModelConfig,
@@ -840,6 +841,14 @@ export function createWebRoutes(config: ServerConfig): Router {
           ...rest,
           ...(api_key === null ? {} : { api_key: api_key?.trim() || stored }),
         };
+      }
+      const problems = mainModelProblems(
+        overrides,
+        getResolvedProviderSettings(providerSettings).provider,
+      );
+      if (problems.length > 0) {
+        res.status(400).json({ error: problems.join("; ") });
+        return;
       }
       saveModelConfig(overrides, providerSettings);
       // Invalidate caches so next fetch uses new provider settings

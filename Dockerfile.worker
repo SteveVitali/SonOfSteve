@@ -1,0 +1,33 @@
+# Worker image for `docker compose --profile worker`. See docs/CONFIGURATION.md.
+FROM node:22-bookworm-slim
+
+# bubblewrap and socat are what Claude Code's Bash sandbox uses on Linux.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    bubblewrap ca-certificates curl git gnupg procps ripgrep socat \
+  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    > /etc/apt/sources.list.d/github-cli.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends gh \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
+
+# Clone over HTTPS with GH_TOKEN, even for git@github.com: URLs in the registry.
+RUN git config --system credential.https://github.com.helper '!gh auth git-credential' \
+  && git config --system url."https://github.com/".insteadOf "git@github.com:"
+
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json ./
+RUN npm ci --ignore-scripts && npm cache clean --force
+COPY src ./src
+
+RUN mkdir -p /workspace && chown node:node /workspace
+USER node
+# Commits need an identity, including the ones the agent makes in its sandbox.
+CMD git config --global user.name "$SOS_GIT_NAME" \
+  && git config --global user.email "$SOS_GIT_EMAIL" \
+  && exec node_modules/.bin/tsx src/worker/index.ts

@@ -370,7 +370,7 @@ export function ModelsPage() {
           <>
             <span style={{ ...css.mono, fontWeight: 600, fontSize: 14 }}>LLM Provider</span>
             <span style={{ fontSize: 12, color: "var(--fg3)", flex: 1 }}>
-              Connection settings for the LLM API
+              Connection settings for the LLM API. Restart the server to apply.
             </span>
             {providerResolved && (
               <span

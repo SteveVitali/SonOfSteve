@@ -26,17 +26,6 @@ const STRATEGY_OPTIONS: Array<{ value: ResearchStrategy | ""; label: string; des
   },
 ];
 
-const MODEL_OPTIONS = [
-  { value: "", label: "Default (bedrock/amazon.nova-pro-v1:0)" },
-  { value: "bedrock/amazon.nova-pro-v1:0", label: "Amazon Nova Pro" },
-  { value: "bedrock/amazon.nova-lite-v1:0", label: "Amazon Nova Lite" },
-  { value: "bedrock/amazon.nova-micro-v1:0", label: "Amazon Nova Micro" },
-  { value: "gpt-4o-mini", label: "gpt-4o-mini" },
-  { value: "gpt-4o", label: "gpt-4o" },
-  { value: "claude-3-5-haiku-latest", label: "Claude 3.5 Haiku" },
-  { value: "claude-3-5-sonnet-latest", label: "Claude 3.5 Sonnet" },
-];
-
 export function ResearchPage() {
   // Global config state
   const [configLoading, setConfigLoading] = useState(true);

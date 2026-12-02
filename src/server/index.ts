@@ -3,7 +3,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { createLogger } from "../shared/logger.js";
-import { getModelRegistry, initModelConfig } from "../shared/modelConfig.js";
+import {
+  getModelRegistry,
+  getResolvedProviderSettings,
+  initModelConfig,
+  mainModelProblems,
+} from "../shared/modelConfig.js";
 import { createRouter } from "./api/router.js";
 import { ensureImageIndexes } from "./chat/imageStore.js";
 import { initChatTitleGenerator } from "./chat/titleGen.js";
@@ -170,13 +175,23 @@ async function main() {
   }
 
   // Initialize LLM provider for Slack message routing
-  if (config.llmApiKey) {
+  const llm = getResolvedProviderSettings();
+  for (const problem of mainModelProblems(
+    {
+      routing: getModelRegistry().routing.model,
+      titleGeneration: getModelRegistry().titleGeneration.model,
+    },
+    llm.provider,
+  )) {
+    log.error("A configured model ID won't work", { problem });
+  }
+  if (llm.api_key) {
     try {
       const llmProvider = createLLMProvider({
-        provider: config.llmProvider,
+        provider: llm.provider,
         model: getModelRegistry().routing.model,
-        apiKey: config.llmApiKey,
-        baseUrl: config.llmBaseUrl || undefined,
+        apiKey: llm.api_key,
+        baseUrl: llm.base_url || undefined,
       });
       // Models are resolved per call from the model registry, so edits in the
       // web UI (model-config.yaml) apply without a restart.
@@ -185,13 +200,13 @@ async function main() {
       initChatTitleGenerator(llmProvider);
       initExecutorLLM(llmProvider);
       log.info("Routing LLM ready", {
-        provider: config.llmProvider,
+        provider: llm.provider,
         model: getModelRegistry().routing.model,
       });
     } catch (err: unknown) {
       log.error(
         "Failed to initialize the routing LLM: Slack/Discord mentions and web chat won't get replies",
-        { error: (err as Error).message, provider: config.llmProvider },
+        { error: (err as Error).message, provider: llm.provider },
       );
     }
   } else {
