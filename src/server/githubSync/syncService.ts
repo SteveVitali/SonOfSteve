@@ -60,6 +60,8 @@ export class GitHubSyncService {
   private loopHandle: ReturnType<typeof setTimeout> | null = null;
   private tasks: SyncTask[] = [];
   private activeTask: { type: string; started_at: Date } | null = null;
+  /** The org the tasks and backfill chunks were set up for (lowercase). */
+  private org = "";
 
   async start(): Promise<void> {
     const config = await resolveGitHubConfig();
@@ -100,9 +102,17 @@ export class GitHubSyncService {
     await writeSyncLog("info", "hot_sync", `Sync service starting for org ${config.org}`);
 
     this.running = true;
+    await this.prepareOrg(config);
+
+    // Start the loop
+    this.scheduleNext();
+  }
+
+  /** Set up the schedule and the backfill for an org. */
+  private async prepareOrg(config: ResolvedGitHubConfig): Promise<void> {
+    const org = config.org.toLowerCase();
 
     // Restore last hot sync cursor from MongoDB (survives reboots)
-    const org = config.org.toLowerCase();
     const cursor = await getSyncCursor(org);
     const restoredLastRun = cursor.last_hot_sync_at;
     if (restoredLastRun) {
@@ -168,8 +178,7 @@ export class GitHubSyncService {
     // Initialize backfill chunks
     await this.initializeBackfillChunks(config);
 
-    // Start the loop
-    this.scheduleNext();
+    this.org = org; // last, so a failure above is retried
   }
 
   stop(): void {
@@ -192,6 +201,8 @@ export class GitHubSyncService {
     // If it's a backfill trigger, also reset failed chunks
     if (type === "backfill-chunk") {
       await this.resetFailedChunks();
+      // The task is dropped when a backfill finishes or gives up.
+      if (this.running) this.ensureBackfillTask(0);
     }
   }
 
@@ -265,6 +276,15 @@ export class GitHubSyncService {
     try {
       const config = await resolveGitHubConfig();
 
+      // The org can be changed in Settings while the service runs. Everything
+      // scheduled so far, this task included, belongs to the previous org.
+      if (config.org && config.org.toLowerCase() !== this.org) {
+        await writeSyncLog("info", "hot_sync", `Org changed to ${config.org}: starting over`);
+        await this.prepareOrg(config);
+        return;
+      }
+      if (!config.org) return;
+
       switch (task.type) {
         case "hot-prs":
           await syncOpenPrs(config.token, config.org, task.lastRunAt);
@@ -304,13 +324,27 @@ export class GitHubSyncService {
       // Don't crash the loop — just log and continue
     } finally {
       this.activeTask = null;
+      // Reschedule this task and continue the loop
+      task.nextRunAt = new Date(Date.now() + task.intervalMs);
+      this.scheduleNext();
     }
+  }
 
-    // Reschedule this task
-    task.nextRunAt = new Date(Date.now() + task.intervalMs);
-
-    // Continue the loop
-    this.scheduleNext();
+  /** Queue the backfill task, or bring it forward if it's already queued. */
+  private ensureBackfillTask(delayMs: number): void {
+    const nextRunAt = new Date(Date.now() + delayMs);
+    const queued = this.tasks.find((t) => t.type === "backfill-chunk");
+    if (queued) {
+      queued.nextRunAt = nextRunAt;
+      return;
+    }
+    this.tasks.push({
+      id: "backfill-chunk",
+      type: "backfill-chunk",
+      priority: 2, // between hot and cold
+      nextRunAt,
+      intervalMs: 5_000, // process chunks every 5s (limited by budget)
+    });
   }
 
   private async runBackfill(config: ResolvedGitHubConfig): Promise<void> {
@@ -427,14 +461,7 @@ export class GitHubSyncService {
     }
 
     if (pendingCount > 0) {
-      // Add backfill task to the queue
-      this.tasks.push({
-        id: "backfill-chunk",
-        type: "backfill-chunk",
-        priority: 2, // between hot and cold
-        nextRunAt: new Date(Date.now() + 10_000), // start in 10s
-        intervalMs: 5_000, // process chunks every 5s (limited by budget)
-      });
+      this.ensureBackfillTask(10_000);
 
       await writeSyncLog(
         "info",
@@ -445,13 +472,7 @@ export class GitHubSyncService {
       // Check if there are any incomplete
       const stats = await getChunkStats(org, "prs");
       if (stats.pending > 0 || stats.in_progress > 0 || stats.failed > 0) {
-        this.tasks.push({
-          id: "backfill-chunk",
-          type: "backfill-chunk",
-          priority: 2,
-          nextRunAt: new Date(Date.now() + 10_000),
-          intervalMs: 5_000,
-        });
+        this.ensureBackfillTask(10_000);
       }
     }
   }

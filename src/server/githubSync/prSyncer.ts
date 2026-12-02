@@ -89,11 +89,12 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
       await upsertPrsBatch(prs, { preserveDetailFields: true });
     }
 
-    // Enrich PRs that haven't been enriched yet (detail_synced_at missing)
+    // Enrich PRs that haven't been enriched yet (detail_synced_at missing), open
+    // ones first. Closed ones are left over when the budget ran out earlier.
     const orgLower = org.toLowerCase();
     const unenriched = await getPrsCollection()
-      .find({ org: orgLower, state: "open", detail_synced_at: { $exists: false } } as any)
-      .sort({ updated_at: -1 })
+      .find({ org: orgLower, detail_synced_at: { $exists: false } } as any)
+      .sort({ state: -1, updated_at: -1 }) // "open" sorts last alphabetically
       .limit(200)
       .toArray();
     let enrichedCount = 0;
