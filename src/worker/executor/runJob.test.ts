@@ -3,15 +3,20 @@
  * `claude` and `gh` executables on PATH. No network, no LLM.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JobDoc } from "../../shared/types.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
+import type { CICheckResult, CIProvider } from "./ci/ciProvider.js";
 import { type FakeCli, installFakeCli } from "./fakeCli.testutil.js";
 import { runJob } from "./runJob.js";
 import { worktreePool } from "./worktreePool.js";
+
+/** The CI provider jobs get; null = none configured. */
+let ci: CIProvider | null = null;
+vi.mock("./ci/index.js", () => ({ createCIProvider: () => ci }));
 
 const PR_URL = "https://github.com/octo-org/demo/pull/7";
 const TASK_ID = "0123456789abcdef";
@@ -23,14 +28,14 @@ const RESULT = JSON.stringify({
   num_turns: 2,
 });
 
-/** `body` runs in the worktree, in place of the agent. */
+/** `body` runs in the worktree, in place of the agent. `stdin` is its prompt. */
 function installClaude(fake: FakeCli, body: string): void {
   const file = path.join(fake.dir, "bin", "claude");
   writeFileSync(
     file,
     `#!/usr/bin/env node
 const fs = require("node:fs");
-fs.readFileSync(0, "utf8");
+const stdin = fs.readFileSync(0, "utf8");
 ${body}
 `,
   );
@@ -44,6 +49,7 @@ describe("runJob (real git, fake claude and gh)", () => {
   let fake: FakeCli;
   let remote: string;
   let repoId: string;
+  let clock: NodeJS.Timeout | undefined;
   let n = 0;
 
   const git = (cwd: string, ...args: string[]) =>
@@ -87,12 +93,13 @@ ${extra}`,
     api: ReturnType<typeof makeApi>,
     job: Partial<JobDoc> = {},
     registry = writeRegistry(),
+    maxCiFixAttempts = 0,
   ) {
     const config = {
       workspaceRoot: path.join(fake.dir, "work"),
       repoRegistryPath: registry,
       maxRuntimeMinutes: 5,
-      maxCiFixAttempts: 0,
+      maxCiFixAttempts,
       testLevelDefault: "fast",
       requireLocalTestsBeforePr: false,
       jobKbContext: false,
@@ -140,6 +147,9 @@ ${extra}`,
   });
 
   afterEach(() => {
+    ci = null;
+    clearInterval(clock);
+    vi.useRealTimers();
     fake.restore();
     vi.unstubAllEnvs();
   });
@@ -269,5 +279,77 @@ ${extra}`,
     );
     await run(api, { repo_hint: undefined, task_text: "do a thing" }, registry);
     expect(api.fail.mock.calls[0][2].error.message).toMatch(/alpha, beta/);
+  });
+
+  describe("CI", () => {
+    const red: CICheckResult = {
+      status: "completed",
+      conclusion: "failure",
+      summary: "lint failed",
+    };
+    const green: CICheckResult = { status: "completed", conclusion: "success" };
+    const isFix = `stdin.includes("# CI Fix Required")`;
+    const fixes = `if (${isFix}) fs.writeFileSync("greeting.txt", "hello!\\n"); else { ${edit} }`;
+
+    function mockCi(results: CICheckResult[], failure = "Failed CI checks:\n- lint: fail") {
+      // Run the waits between polls 50 times faster. Processes run in real time.
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      clock = setInterval(() => vi.advanceTimersByTime(500), 10);
+      const pollChecks = vi.fn();
+      for (const r of results) pollChecks.mockResolvedValueOnce(r);
+      pollChecks.mockResolvedValue(results[results.length - 1]);
+      ci = { name: "fake", pollChecks, getFailureSummary: vi.fn().mockResolvedValue(failure) };
+    }
+    const fixRuns = (api: ReturnType<typeof makeApi>) =>
+      eventTypes(api).filter((t) => t === "CI_FIX_FINISHED").length;
+    const summary = (api: ReturnType<typeof makeApi>) =>
+      api.awaitApproval.mock.calls[0][2].result_summary as string;
+
+    it("gives the failure to a fix run, pushes the fix, and reports no warning once green", async () => {
+      mockCi([red, green]);
+      const seen = path.join(fake.dir, "fix-prompt");
+      installClaude(
+        fake,
+        `if (${isFix}) fs.writeFileSync(${JSON.stringify(seen)}, stdin);\n${fixes}\n${succeed}`,
+      );
+      const api = makeApi();
+      await run(api, {}, undefined, 2);
+
+      expect(fixRuns(api)).toBe(1);
+      expect(readFileSync(seen, "utf-8")).toContain("- lint: fail");
+      expect(git(remote, "show", `${remoteBranches()[0]}:greeting.txt`)).toBe("hello!");
+      expect(summary(api)).not.toContain("⚠️");
+    });
+
+    it("stops at the attempt limit and says CI is still failing", async () => {
+      mockCi([red]);
+      const everyTime = `if (${isFix}) fs.appendFileSync("greeting.txt", "again\\n"); else { ${edit} }`;
+      installClaude(fake, `${everyTime}\n${succeed}`);
+      const api = makeApi();
+      await run(api, {}, undefined, 2);
+
+      expect(fixRuns(api)).toBe(2);
+      expect(summary(api)).toContain("CI still failing after 2 fix attempt(s)");
+    });
+
+    it("doesn't spend a fix run when the job turned CI fixing off", async () => {
+      mockCi([red]);
+      installClaude(fake, `${fixes}\n${succeed}`);
+      const api = makeApi();
+      await run(api, { ci_fix_enabled: false }, undefined, 2);
+
+      expect(fixRuns(api)).toBe(0);
+      expect(summary(api)).toContain("automatic CI fixing is off");
+    });
+
+    it("doesn't spend a fix run when CI status can't be read", async () => {
+      mockCi([{ status: "error", summary: "HTTP 502" }]);
+      installClaude(fake, `${fixes}\n${succeed}`);
+      const api = makeApi();
+      await run(api, {}, undefined, 2);
+
+      expect(fixRuns(api)).toBe(0);
+      expect(summary(api)).toContain("HTTP 502");
+    });
   });
 });
