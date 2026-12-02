@@ -85,7 +85,7 @@ Without an LLM key, message routing is disabled and @-mentions receive an error 
 
 When someone @-mentions the bot in a Discord thread, the bot automatically:
 
-1. **Fetches thread history** — reads up to `SOS_MAX_THREAD_MESSAGES` (default 20) prior messages for context
+1. **Fetches thread history** — reads the newest `SOS_MAX_THREAD_MESSAGES` messages (default 20)
 2. **Downloads file attachments** — images, logs, configs, etc. attached to thread messages, newest-first up to `SOS_MAX_ATTACHMENT_SIZE_MB` (default 10MB)
 3. **Sends images to the routing LLM** — vision-capable models can "see" screenshots
 4. **Passes all files to the worker** — stored in the job document for Claude Code to inspect

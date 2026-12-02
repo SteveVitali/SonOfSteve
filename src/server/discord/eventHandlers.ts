@@ -10,6 +10,7 @@ import { onInteractionComplete } from "../memory/index.js";
 import { executeCommand } from "../slack/commandExecutor.js";
 import type { ThreadMessage } from "../slack/messageRouter.js";
 import { formatRoutingError, routeMessage } from "../slack/messageRouter.js";
+import { threadUpTo } from "../slack/threadWindow.js";
 import type { DiscordFileInfo, DiscordPoster, DiscordThreadMessage } from "./discordClient.js";
 
 export interface MentionHandlerResult {
@@ -197,7 +198,14 @@ export function createDiscordMentionHandler(config: DiscordConfig, discordPoster
         config.discordBotUserId,
         config.maxThreadMessages,
       );
-      if (messages.length > 0) threadMessages = messages;
+      if (messages.length > 0) {
+        threadMessages = threadUpTo(messages, {
+          user: event.userId,
+          text: cleanText,
+          ts: event.messageId,
+          isBot: false,
+        });
+      }
 
       // Download files from thread, newest-first, up to budget (trusted senders only)
       if (trusted) {

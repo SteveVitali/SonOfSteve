@@ -71,7 +71,7 @@ Without an API key (`SOS_LLM_API_KEY` / `ANTHROPIC_API_KEY`), message routing is
 
 When someone @-mentions the bot in a Slack thread, the bot automatically:
 
-1. **Fetches thread history** — reads up to `SOS_MAX_THREAD_MESSAGES` (default 20) prior messages for context
+1. **Fetches thread history** — reads the thread's first message and its newest ones, up to `SOS_MAX_THREAD_MESSAGES` (default 20)
 2. **Downloads file attachments** — images, logs, configs, etc. attached to thread messages, newest-first up to `SOS_MAX_ATTACHMENT_SIZE_MB` (default 10MB)
 3. **Sends images to the routing LLM** — the LLM can "see" screenshots via vision, helping it understand UI bugs and generate better task descriptions
 4. **Passes all files to the worker** — every attachment (regardless of type) is stored in the job document and written to `.sonofsteve/attachments/` in the worktree so Claude Code can inspect them
