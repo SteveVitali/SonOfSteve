@@ -32,7 +32,13 @@ const exec: Exec = (file, args) =>
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 
-/** First line of an error, without anything after it that might carry a secret. */
+/** What kind of request failure; never its message, which can quote a URL or header. */
+function requestError(err: unknown): string {
+  const e = err as { status?: number; cause?: { code?: string }; constructor?: { name?: string } };
+  return e?.status ? `HTTP ${e.status}` : (e?.cause?.code ?? e?.constructor?.name ?? "error");
+}
+
+/** First line of an error from a local command or file. */
 function firstLine(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).split("\n")[0].slice(0, 200);
 }
@@ -159,8 +165,12 @@ export function checkRegistry(env: Env = process.env): CheckResult {
 }
 
 export async function checkMongo(uri: string, timeoutMs = 4_000): Promise<CheckResult> {
-  // Report the host only: the URI can hold a password.
-  const host = uri.replace(/^[a-z+]+:\/\/(?:[^@/]*@)?/i, "").split(/[/?]/)[0];
+  // Report the host only: the URI can hold a password, and one that isn't
+  // URL-encoded can contain "@", "/" or "?", so cut at the last "@".
+  const host = uri
+    .replace(/^[a-z+]+:\/\//i, "")
+    .replace(/^.*@/s, "")
+    .split(/[/?]/)[0];
   let client: MongoClient | undefined;
   try {
     client = new MongoClient(uri, { serverSelectionTimeoutMS: timeoutMs });
@@ -188,7 +198,7 @@ export async function checkAnthropic(model: string, env: Env = process.env): Pro
   } catch (err: unknown) {
     if (err instanceof Anthropic.AuthenticationError) return fail(name, "the key was rejected");
     if (err instanceof Anthropic.NotFoundError) return fail(name, `unknown model "${model}"`);
-    return warn(name, `couldn't check the key: ${firstLine(err)}`);
+    return warn(name, `couldn't check the key (${requestError(err)})`);
   }
 }
 
@@ -209,7 +219,7 @@ export async function checkGateway(
     if (res.status === 401 || res.status === 403) return fail(name, "the key was rejected");
     return warn(name, `answered HTTP ${res.status} to a model list request`);
   } catch (err: unknown) {
-    return fail(name, `not reachable: ${firstLine(err)}`);
+    return fail(name, `not reachable (${requestError(err)})`);
   }
 }
 

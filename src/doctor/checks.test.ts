@@ -115,6 +115,26 @@ describe("services", () => {
     expect(r.detail).not.toContain("hunter2");
   });
 
+  it("hides credentials even when the password isn't URL-encoded", async () => {
+    for (const password of ["hunter@secret", "hunter/secret", "hunter@sec/ret9", "hunter?secret"]) {
+      const { detail } = await checkMongo(`mongodb://dbuser:${password}@db.example:1/x`, 300);
+      expect(detail).toContain("db.example");
+      for (const part of ["dbuser", ...password.split(/[@/?]/)]) expect(detail).not.toContain(part);
+    }
+  });
+
+  it("doesn't repeat a request error that could quote a URL or key", async () => {
+    const failing = (async () => {
+      throw Object.assign(new TypeError("bad https://u:hunter2@gw.example and key sk-1"), {
+        cause: { code: "ENOTFOUND" },
+      });
+    }) as typeof fetch;
+    const env = { SOS_LLM_BASE_URL: "https://gw.example", SOS_LLM_API_KEY: "sk-1" };
+    const { status, detail } = await checkGateway(env, failing);
+    expect(status).toBe("fail");
+    expect(detail).toBe("not reachable (ENOTFOUND)");
+  });
+
   it("fails without an Anthropic key or with the example one", async () => {
     expect((await checkAnthropic("m", {})).status).toBe("fail");
     expect((await checkAnthropic("m", { ANTHROPIC_API_KEY: "sk-ant-..." })).status).toBe("fail");
