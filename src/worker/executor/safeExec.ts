@@ -21,6 +21,8 @@ export interface RunOptions {
   timeoutMs?: number;
   /** Written to the child's stdin. */
   input?: string;
+  /** The child's whole environment ({@link runAsync} only). Default: inherit. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** Render argv for logs only. Never pass this to a shell. */
@@ -62,6 +64,7 @@ export function runAsync(
         encoding: "utf-8",
         timeout: opts.timeoutMs ?? 60_000,
         maxBuffer: MAX_BUFFER,
+        ...(opts.env ? { env: opts.env } : {}),
       },
       (err, stdout, stderr) => {
         if (err) {
