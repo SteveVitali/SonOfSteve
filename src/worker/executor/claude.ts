@@ -700,6 +700,7 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
     const finish = (result: ClaudeResult) => logStream.end(() => resolve(result));
     const textChunks: string[] = [];
     let resultText = "";
+    let resultIsError = false;
     let settled = false;
     let lineBuf = "";
     let receivedOutput = false;
@@ -765,6 +766,7 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
           }
         } else if (obj.type === "result") {
           // Final result with metadata
+          resultIsError = obj.is_error === true;
           if (obj.result) {
             process.stdout.write("\n--- Claude Result ---\n");
             process.stdout.write(`${obj.result}\n`);
@@ -790,17 +792,20 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
       }
     }
 
-    child.stdout?.on("data", (data: Buffer) => {
+    // Decode as a stream: a chunk can end in the middle of a character.
+    child.stdout?.setEncoding("utf-8");
+    child.stderr?.setEncoding("utf-8");
+    child.stdout?.on("data", (data: string) => {
       receivedOutput = true;
-      lineBuf += data.toString();
+      lineBuf += data;
       const lines = lineBuf.split("\n");
       lineBuf = lines.pop() || "";
       for (const line of lines) processLine(line);
     });
 
-    child.stderr?.on("data", (data: Buffer) => {
+    child.stderr?.on("data", (data: string) => {
       process.stderr.write(data);
-      logStream.write(data.toString());
+      logStream.write(data);
     });
 
     const timer = setTimeout(() => {
@@ -854,7 +859,7 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
 
       const fullText = textChunks.join("");
       const summary = fullText.slice(-2000).trim() || `Claude exited with code ${code}`;
-      const success = code === 0;
+      const success = code === 0 && !resultIsError;
 
       log.info(success ? "Claude finished" : "Claude failed", {
         exitCode: code,
