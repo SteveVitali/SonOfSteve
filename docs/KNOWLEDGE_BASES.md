@@ -842,16 +842,19 @@ Result cards show the retrieval source (vector, keyword or both, with ranks), th
 
 ## Known limits
 
-- Keyword-only hits carry a raw BM25 value in `score`, which is compared with similarity thresholds, shown as a percentage in the UI and printed next to similarities in prompts. (I-KB1)
-- Changing the embedding model, or an FTS schema upgrade, silently empties search for existing KBs: nothing checks the stored model, and an upgraded keyword index stays empty until it's rebuilt. (I-KB3)
-- RAPTOR builds: a failed build reports the previous tree's numbers, every upload with only an embedding key schedules a build that fails, a build triggered during another is dropped and the guard isn't atomic, KBs over 10,000 chunks get a partial tree without warning, and deleting a KB leaves its status document and pending timer. (I-KB4)
-- Upload jobs: an archive's own row stays "processing", the stream's `complete` event always reports no skips or errors, and jobs interrupted by a restart stay "processing" until the 24-hour TTL. (I-KB5)
-- `#` comment lines in code and config files are treated as Markdown headings: cut from the chunk and kept only as the latest `Section:`. (I-KB6)
-- Cross-KB search admits a KB only through its vector probe, so an exact keyword match in a KB whose best vector hit is under the threshold is never returned. (I-KB7)
-- A document's chunks are embedded in requests of up to 2,048 inputs with no token budget, retry or backoff, so a large file can exceed a provider's per-request limit. (I-KB9)
-- The `.env`, `.gitignore`, `.dockerignore` and `.editorconfig` entries in the extension list never match the dotfiles they name (`extname(".env")` is empty; only names like `app.env` match), the `.R` entry can never match after lowercasing, and two code comments describe behaviour the code doesn't have. (I-KB10)
-- Vector searches rely on LanceDB adding `_distance` to results on its own; if it stops, every similarity becomes 0 and thresholds fail silently. (I-KB11)
-- Re-uploading a changed document keeps its old RAPTOR summaries until the rebuild runs. (I-NEW-reupload)
+- Keyword-only hits carry a raw BM25 value in `score`, which is compared with similarity thresholds, shown as a percentage in the UI and printed next to similarities in prompts. ([#92](https://github.com/SteveVitali/SonOfSteve/issues/92))
+- Changing the embedding model, or an FTS schema upgrade, silently empties search for existing KBs: nothing checks the stored model, and an upgraded keyword index stays empty until it's rebuilt. ([#93](https://github.com/SteveVitali/SonOfSteve/issues/93))
+- RAPTOR builds: a failed build reports the previous tree's numbers, every upload with only an embedding key schedules a build that fails, a build triggered during another is dropped and the guard isn't atomic, KBs over 10,000 chunks get a partial tree without warning, and deleting a KB leaves its status document and pending timer. ([#94](https://github.com/SteveVitali/SonOfSteve/issues/94))
+- Upload jobs: an archive's own row stays "processing", the stream's `complete` event always reports no skips or errors, and jobs interrupted by a restart stay "processing" until the 24-hour TTL. ([#95](https://github.com/SteveVitali/SonOfSteve/issues/95))
+- `#` comment lines in code and config files are treated as Markdown headings: cut from the chunk and kept only as the latest `Section:`. ([#96](https://github.com/SteveVitali/SonOfSteve/issues/96))
+- Cross-KB search admits a KB only through its vector probe, so an exact keyword match in a KB whose best vector hit is under the threshold is never returned. ([#97](https://github.com/SteveVitali/SonOfSteve/issues/97))
+- A document's chunks are embedded in requests of up to 2,048 inputs with no token budget, retry or backoff, so a large file can exceed a provider's per-request limit. ([#98](https://github.com/SteveVitali/SonOfSteve/issues/98))
+- The `.env`, `.gitignore`, `.dockerignore` and `.editorconfig` entries in the extension list never match the dotfiles they name (`extname(".env")` is empty; only names like `app.env` match), the `.R` entry can never match after lowercasing, and two code comments describe behaviour the code doesn't have. ([#99](https://github.com/SteveVitali/SonOfSteve/issues/99))
+- Vector searches rely on LanceDB adding `_distance` to results on its own; if it stops, every similarity becomes 0 and thresholds fail silently. ([#100](https://github.com/SteveVitali/SonOfSteve/issues/100))
+- Re-uploading a changed document keeps its old RAPTOR summaries until the rebuild runs. ([#127](https://github.com/SteveVitali/SonOfSteve/issues/127))
+- RAPTOR's k-means++ seeding runs synchronously on the server's event loop, so clustering a knowledge base near 10,000 chunks can stall request handling. ([#141](https://github.com/SteveVitali/SonOfSteve/issues/141))
+- The per-action `knowledge_bases` routing setting is parsed but never applied. ([#142](https://github.com/SteveVitali/SonOfSteve/issues/142))
+- A new embedding model takes effect only after a restart, because the embedding provider is cached for the life of the process. ([#143](https://github.com/SteveVitali/SonOfSteve/issues/143))
 
 ## Not built
 

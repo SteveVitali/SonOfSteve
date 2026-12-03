@@ -719,17 +719,19 @@ Implicit-feedback signals have no single source paper here; they are hand-writte
 
 ## Known limits
 
-- Saving on the Config page stores every value as an override, so later env changes are ignored until Reset to Defaults. (I-M1)
-- Signals are collected once, about 5–7 minutes after each episode: `no_response` almost never fires, job signals only count for jobs finished by then, extraction runs before any signal exists so its correction and gratitude rules never apply, Slack's channel fallback never applies, and Discord matches channel before thread. (I-M2)
-- System notes aren't protected: extraction can UPDATE or DELETE the profile or a reflection, and the reflection checkpoint is a `fact` that counts in stats, shows in the Memories tab, and moves the schedule when edited. (I-M3)
-- Metadata drifts: adding a link or evolving a note resets its recency and "learned" date, `access_count` rises from searches whose results are never used, and concurrent evolutions can lose links. (I-M4)
-- With different Slack and Discord owner IDs, the Discord store never shows in the web UI. (I-M5)
-- Invalidated notes stay in the LanceDB and FTS5 indexes and take candidate slots before they are filtered out. (I-M6)
-- Inputs aren't validated: an empty importance in the editor is stored as `null`, LLM importance isn't clamped, config allows 0 for every number, and `extraction_max_facts_per_call` isn't enforced. (I-M7)
-- Some values shown are misleading: `last_extraction_at` and `last_reflection_at` in stats, the default weights in the score breakdown, and a startup log that says memory initialized when it didn't. (I-M8)
-- The chat memory indicator counts lines, including wrapper and knowledge-base lines on the default path. (I-C2)
-- The profile can appear twice in the routing prompt: in `{USER_CONTEXT}` and as a search result in `{CONTEXT}`. (I-C8)
-- Vector search relies on LanceDB returning `_distance` without selecting it; if that stops, every similarity becomes 0. (I-KB11)
+- Saving on the Config page stores every value as an override, so later env changes are ignored until Reset to Defaults. ([#116](https://github.com/SteveVitali/SonOfSteve/issues/116))
+- Signals are collected once, about 5–7 minutes after each episode: `no_response` almost never fires, job signals only count for jobs finished by then, extraction runs before any signal exists so its correction and gratitude rules never apply, Slack's channel fallback never applies, and Discord matches channel before thread. ([#117](https://github.com/SteveVitali/SonOfSteve/issues/117))
+- System notes aren't protected: extraction can UPDATE or DELETE the profile or a reflection, and the reflection checkpoint is a `fact` that counts in stats, shows in the Memories tab, and moves the schedule when edited. ([#118](https://github.com/SteveVitali/SonOfSteve/issues/118))
+- Metadata drifts: adding a link or evolving a note resets its recency and "learned" date, `access_count` rises from searches whose results are never used, and concurrent evolutions can lose links. ([#119](https://github.com/SteveVitali/SonOfSteve/issues/119))
+- With different Slack and Discord owner IDs, the Discord store never shows in the web UI. ([#120](https://github.com/SteveVitali/SonOfSteve/issues/120))
+- Invalidated notes stay in the LanceDB and FTS5 indexes and take candidate slots before they are filtered out. ([#121](https://github.com/SteveVitali/SonOfSteve/issues/121))
+- Inputs aren't validated: an empty importance in the editor is stored as `null`, LLM importance isn't clamped, config allows 0 for every number, and `extraction_max_facts_per_call` isn't enforced. ([#122](https://github.com/SteveVitali/SonOfSteve/issues/122))
+- Some values shown are misleading: `last_extraction_at` and `last_reflection_at` in stats, the default weights in the score breakdown, and a startup log that says memory initialized when it didn't. ([#123](https://github.com/SteveVitali/SonOfSteve/issues/123))
+- The chat memory indicator counts lines, including wrapper and knowledge-base lines on the default path. ([#109](https://github.com/SteveVitali/SonOfSteve/issues/109))
+- The profile can appear twice in the routing prompt: in `{USER_CONTEXT}` and as a search result in `{CONTEXT}`. ([#115](https://github.com/SteveVitali/SonOfSteve/issues/115))
+- Vector search relies on LanceDB returning `_distance` without selecting it; if that stops, every similarity becomes 0. ([#100](https://github.com/SteveVitali/SonOfSteve/issues/100))
+- Each manual reflection reviews the latest 200 episodes again and nothing removes duplicates, so every run adds near-copies of the same reflections. ([#137](https://github.com/SteveVitali/SonOfSteve/issues/137))
+- If embedding the message fails, fact extraction runs with no candidates and can only ADD, which creates duplicates. ([#138](https://github.com/SteveVitali/SonOfSteve/issues/138))
 
 ## Not built
 

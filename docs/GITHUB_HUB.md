@@ -692,7 +692,7 @@ If the server has no routing LLM, recaps reply "⚠️ Recap unavailable — LLM
 
 ### Errors and memory
 
-- Failures of either path reply with the action's `reply_error` template, "⚠️ GitHub query failed: {{error}}" in the default config. An unconfigured org, a timed-out recap and a MongoDB error all arrive this way.
+- Failures of either path reply with the action's `reply_error` template, "⚠️ GitHub query failed: {{error}}" in the default config. An unconfigured org, a timed-out recap and a MongoDB error all arrive this way. The error text is redacted, collapsed to one line and capped at 300 characters before it's posted (`chatSafeError()` in [`executors/context.ts`](../src/server/routing/executors/context.ts)).
 - A `query_type` in neither list replies with `reply_unknown_type`: "⚠️ Unknown GitHub query type: {{query_type}}".
 - The model's own text for the turn, if any, comes before the result.
 - `github` is one of the actions whose exchanges memory fact extraction reads ([`factExtractor.ts`](../src/server/memory/pipelines/factExtractor.ts)).
@@ -718,19 +718,24 @@ If the server has no routing LLM, recaps reply "⚠️ Recap unavailable — LLM
 
 ## Known limits
 
-- Saving the Settings form, or picking a team (which saves at once), writes every field to MongoDB, including values that came from the environment, so later env changes are hidden behind the saved values (I-GH1)
-- `review_decision` is `CHANGES_REQUESTED` if any review ever requested changes, even when the same reviewer approved later (I-GH2)
-- Contribution metrics count every review object, self-reviews included; `commits` and `review_comments` are always 0; and additions and deletions count open and unmerged PRs on the day they were opened (I-GH3)
-- Backfill chunks are planned only at start and on an org change: no new chunks are added while the server runs, none are pruned, and a `history_days` change needs a restart (I-GH4)
-- A chunk's last search day is computed in local time, so on a server in a time zone with daylight saving, a chunk ending the day after a change searches one day short (I-GH5)
-- Org sync clears every member's teams before adding them back, so a failed team call leaves team queries empty until the next org sync; members and teams removed on GitHub are never deleted; and member ids are bare logins, shared across orgs (I-GH6)
-- The REST budget counts detail calls twice (the header value, then a decrement), nothing uses the 20% interactive reserve, and every `GET /settings` spends a call on `GET /user` (I-GH7)
-- `my_review_requests` includes drafts while `team_review_requests` leaves them out, and `my_recap` uses a `github_username` the model supplies, so it can recap someone else as "My Recap" (I-GH8)
-- `/prs` sorts without a tiebreaker, so pages can overlap; `/prs` and `/sync-log` have no maximum `limit`; `POST /settings` doesn't check types; weeks group as `%Y-%U`; the contributions range parser differs from the chat one; the body cap counts characters; and the dashboard's countdown uses the last run plus the interval, falling back to 600 s (I-GH9)
-- Stale code comments, messages that say "Settings → GitHub" where the UI path is Git → Settings, and dead code: the routing editor's `reply_summary_queued` and `reply_rate_limited` fields, `TtlCache`, and the unused `rate_limit` and `live_fallback` log categories and `reviews` and `contributions` chunk types (I-GH10)
-- The routing prompt doesn't include today's date, so the model guesses the year for date ranges (I-NEW-date)
-- A recap written by the model can repeat link or mention markup from a PR title (I-NEW-recap-markup)
-- The UI doesn't know the `partial` chunk status yet (it shows grey), and the chunk stats count partial chunks as pending (I-NEW-partial-ui)
+- Saving the Settings form, or picking a team (which saves at once), writes every field to MongoDB, including values that came from the environment, so later env changes are hidden behind the saved values ([#82](https://github.com/SteveVitali/SonOfSteve/issues/82))
+- `review_decision` is `CHANGES_REQUESTED` if any review ever requested changes, even when the same reviewer approved later ([#83](https://github.com/SteveVitali/SonOfSteve/issues/83))
+- Contribution metrics count every review object, self-reviews included; `commits` and `review_comments` are always 0; and additions and deletions count open and unmerged PRs on the day they were opened ([#84](https://github.com/SteveVitali/SonOfSteve/issues/84))
+- Backfill chunks are planned only at start and on an org change: no new chunks are added while the server runs, none are pruned, and a `history_days` change needs a restart ([#85](https://github.com/SteveVitali/SonOfSteve/issues/85))
+- A chunk's last search day is computed in local time, so on a server in a time zone with daylight saving, a chunk ending the day after a change searches one day short ([#86](https://github.com/SteveVitali/SonOfSteve/issues/86))
+- Org sync clears every member's teams before adding them back, so a failed team call leaves team queries empty until the next org sync; members and teams removed on GitHub are never deleted; and member ids are bare logins, shared across orgs ([#87](https://github.com/SteveVitali/SonOfSteve/issues/87))
+- The REST budget counts detail calls twice (the header value, then a decrement), nothing uses the 20% interactive reserve, and every `GET /settings` spends a call on `GET /user` ([#88](https://github.com/SteveVitali/SonOfSteve/issues/88))
+- `my_review_requests` includes drafts while `team_review_requests` leaves them out, and `my_recap` uses a `github_username` the model supplies, so it can recap someone else as "My Recap" ([#89](https://github.com/SteveVitali/SonOfSteve/issues/89))
+- `/prs` sorts without a tiebreaker, so pages can overlap; `/prs` and `/sync-log` have no maximum `limit`; `POST /settings` doesn't check types; weeks group as `%Y-%U`; the contributions range parser differs from the chat one; the body cap counts characters; and the dashboard's countdown uses the last run plus the interval, falling back to 600 s ([#90](https://github.com/SteveVitali/SonOfSteve/issues/90))
+- Stale code comments, messages that say "Settings → GitHub" where the UI path is Git → Settings, and dead code: the routing editor's `reply_summary_queued` and `reply_rate_limited` fields, `TtlCache`, and the unused `rate_limit` and `live_fallback` log categories and `reviews` and `contributions` chunk types ([#91](https://github.com/SteveVitali/SonOfSteve/issues/91))
+- The routing prompt doesn't include today's date, so the model guesses the year for date ranges ([#124](https://github.com/SteveVitali/SonOfSteve/issues/124))
+- A recap written by the model can repeat link or mention markup from a PR title ([#125](https://github.com/SteveVitali/SonOfSteve/issues/125))
+- The UI doesn't know the `partial` chunk status yet (it shows grey), and the chunk stats count partial chunks as pending ([#126](https://github.com/SteveVitali/SonOfSteve/issues/126))
+- Rebuilding contributions upserts the current counts but never deletes person-day documents that dropped out ([#132](https://github.com/SteveVitali/SonOfSteve/issues/132))
+- The backfill fetches PR detail again for PRs the hot sync already enriched ([#133](https://github.com/SteveVitali/SonOfSteve/issues/133))
+- Reviews come from the first page of 100 only ([#134](https://github.com/SteveVitali/SonOfSteve/issues/134))
+- A PR opened and closed inside a capped-search gap is never fetched until the backfill reaches its dates ([#135](https://github.com/SteveVitali/SonOfSteve/issues/135))
+- An unknown `scope` value is treated as the whole org instead of an error ([#136](https://github.com/SteveVitali/SonOfSteve/issues/136))
 
 ## Not built
 

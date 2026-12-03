@@ -302,11 +302,11 @@ The routing system prompt is the `system_prompt` of the routing config. When the
 
 The shipped template, in order: `{ACTIONS}`, "## About this user" `{USER_CONTEXT}`, "## Relevant context" with the line "Background from knowledge bases and past conversations. Use it naturally, without mentioning where it came from." and `{CONTEXT}`, then "## Recent jobs" `{JOBS_CONTEXT}`. The routing eval harness ([`src/evals/routing/run.ts`](../src/evals/routing/run.ts)) fills `{CONTEXT}` and `{USER_CONTEXT}` with `""`. Worker job prompts use no placeholders; they get a fixed section ([Job context](#job-context)).
 
-Each placeholder is replaced once, at its first occurrence. `routeMessage()` decides the path:
+`fillPromptPlaceholders()` fills every placeholder in one pass, with a function replacer, so values are inserted literally: `$&`, `` $` `` and `$'` in retrieved text aren't expanded, and a value that contains another placeholder's name doesn't receive that placeholder's text. `routeMessage()` decides the values:
 
 1. **Untrusted sender.** No assembly and no jobs lookup. `{CONTEXT}`, `{KB_CONTEXT}`, `{MEMORY_CONTEXT}` and `{USER_CONTEXT}` become `""`, and `{JOBS_CONTEXT}` becomes a "not available" note.
 2. **Trusted sender.** `assembleContext({ query, owner: senderId, scopes: ["chat", "all"] })` runs alongside the jobs lookup. Then:
-   - If assembly threw (the router's `.catch` turns it into `null`) or the template has no `{CONTEXT}`, the **legacy path** runs and fills `{KB_CONTEXT}`, `{MEMORY_CONTEXT}` and `{USER_CONTEXT}`. The assembled result is discarded. The legacy path doesn't touch `{CONTEXT}`, so after a failed assembly a template that has it sends the literal text `{CONTEXT}` to the model.
+   - If assembly threw (the router's `.catch` turns it into `null`) or the template has no `{CONTEXT}`, the **legacy path** runs and fills `{KB_CONTEXT}`, `{MEMORY_CONTEXT}` and `{USER_CONTEXT}`. The assembled result is discarded. The legacy path sets `{CONTEXT}` to `""`, so after a failed assembly the shipped template gets the profile in `{USER_CONTEXT}` but no knowledge or memory items: it has no `{KB_CONTEXT}` or `{MEMORY_CONTEXT}` for the legacy path to fill.
    - Otherwise the **unified path** fills `{CONTEXT}` and `{USER_CONTEXT}` and blanks `{KB_CONTEXT}` and `{MEMORY_CONTEXT}`.
 
 The legacy path, kept for older templates:
@@ -481,7 +481,7 @@ So a chat message spends 0 context LLM calls when only one source has results, 1
 | Deep research throws | Logged; the ranked items are used |
 | Deep research finds nothing new | The ranked items are used; `deep_escalation` is still `true` |
 | The first item exceeds the budget | `context` is `""` |
-| `assembleContext` throws in chat | The router falls back to the legacy path, and a template with `{CONTEXT}` keeps that placeholder as literal text. Each source and the reranker catch their own errors, so this is rare |
+| `assembleContext` throws in chat | The router falls back to the legacy path, and a template with `{CONTEXT}` gets it empty. Each source and the reranker catch their own errors, so this is rare |
 | Worker request fails (network, 4xx, 5xx) | The client returns an empty context; the job runs without knowledge context |
 
 ## Design choices
@@ -526,16 +526,17 @@ Tests: `contextAssembler.test.ts` (the UI memory switch and settings, and the de
 
 ## Known limits
 
-- Templates without `{CONTEXT}` still run the full assembly, reranker and possible deep research included, before the router sees that it needs the legacy path, and then discard the result (I-C1)
-- Web chat's "memories used" count includes the wrapper lines, KB tags and every line of multi-line KB items (I-C2)
-- Deep escalation: follow-up queries aren't capped at the 3 the prompt asks for and are joined into one query; the deep results go last, so they are the first cut by the budget; and `deep_escalation` is `true` even when nothing was added (I-C3)
-- The token budget isn't exact: the wrapper and separators are uncounted, one oversized first item empties the context, and a non-numeric `SOS_CONTEXT_MAX_TOKENS` or `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` turns the budget off or removes all KB and memory items (I-C4)
-- The reranker's key falls back only to `OPENAI_API_KEY`, so a setup with only `SOS_EMBEDDING_API_KEY` and `SOS_RESEARCH_LLM_API_KEY` has KB and memory but never reranks or escalates, with only a log warning (I-C5)
-- The worker's request to `POST /api/worker/context` has no timeout (I-C6)
-- A coding job without a plan queries `agent_task` knowledge bases, so one created by `create_job` never sees KBs scoped only to `create_job` (I-C7)
-- The user profile is indexed as a memory and not filtered from search, so it can appear both in `{USER_CONTEXT}` and as an item in `{CONTEXT}` (I-C8)
-- When the reranker doesn't run or fails, items are sorted by raw scores on different scales: KB similarity, unbounded BM25 values for keyword-only KB hits, and the memory composite. This also discards the RRF order of KB-only results (I-KB1)
-- No tests cover `contextRoutes` or the coding-job `SOS_JOB_KB_CONTEXT` gate, and the assembler's tests cover only the memory switch and the deep-escalation ceiling (I-R7)
+- Templates without `{CONTEXT}` still run the full assembly, reranker and possible deep research included, before the router sees that it needs the legacy path, and then discard the result ([#108](https://github.com/SteveVitali/SonOfSteve/issues/108))
+- Web chat's "memories used" count includes the wrapper lines, KB tags and every line of multi-line KB items ([#109](https://github.com/SteveVitali/SonOfSteve/issues/109))
+- Deep escalation: follow-up queries aren't capped at the 3 the prompt asks for and are joined into one query; the deep results go last, so they are the first cut by the budget; and `deep_escalation` is `true` even when nothing was added ([#110](https://github.com/SteveVitali/SonOfSteve/issues/110))
+- The token budget isn't exact: the wrapper and separators are uncounted, one oversized first item empties the context, and a non-numeric `SOS_CONTEXT_MAX_TOKENS` or `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` turns the budget off or removes all KB and memory items ([#111](https://github.com/SteveVitali/SonOfSteve/issues/111))
+- The reranker's key falls back only to `OPENAI_API_KEY`, so a setup with only `SOS_EMBEDDING_API_KEY` and `SOS_RESEARCH_LLM_API_KEY` has KB and memory but never reranks or escalates, with only a log warning ([#112](https://github.com/SteveVitali/SonOfSteve/issues/112))
+- The worker's request to `POST /api/worker/context` has no timeout ([#113](https://github.com/SteveVitali/SonOfSteve/issues/113))
+- A coding job without a plan queries `agent_task` knowledge bases, so one created by `create_job` never sees KBs scoped only to `create_job` ([#114](https://github.com/SteveVitali/SonOfSteve/issues/114))
+- The user profile is indexed as a memory and not filtered from search, so it can appear both in `{USER_CONTEXT}` and as an item in `{CONTEXT}` ([#115](https://github.com/SteveVitali/SonOfSteve/issues/115))
+- When the reranker doesn't run or fails, items are sorted by raw scores on different scales: KB similarity, unbounded BM25 values for keyword-only KB hits, and the memory composite. This also discards the RRF order of KB-only results ([#92](https://github.com/SteveVitali/SonOfSteve/issues/92))
+- No tests cover `contextRoutes` or the coding-job `SOS_JOB_KB_CONTEXT` gate, and the assembler's tests cover only the memory switch and the deep-escalation ceiling ([#107](https://github.com/SteveVitali/SonOfSteve/issues/107))
+- The reranker accepts non-integer indexes: `1.5` yields an undefined item, the serializer throws, and chat falls back to the legacy path ([#129](https://github.com/SteveVitali/SonOfSteve/issues/129))
 
 ## Not built
 

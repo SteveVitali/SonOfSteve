@@ -243,7 +243,7 @@ Query expansion ([`queryExpander.ts`](../src/server/kb/research/stages/queryExpa
 3. Embed every query text in one batch with the KB embedding provider. If embedding fails, the run fails.
 4. Drop near-duplicates: sort by priority `original` > `decomposed` > `follow_up` > `hyde` > `step_back`, then keep a query only if its cosine similarity to every query already kept is below `dedup_threshold`.
 
-Follow-up rounds call the same function with the follow-ups as sub-queries and HyDE off, so they make no LLM call. The original question is added again in every follow-up round, and follow-ups get the type `decomposed`; the `follow_up` type is never produced (I-R2).
+Follow-up rounds call the same function with the follow-ups as sub-queries and HyDE off, so they make no LLM call. The original question is added again in every follow-up round, and follow-ups get the type `decomposed`; the `follow_up` type is never produced ([#102](https://github.com/SteveVitali/SonOfSteve/issues/102)).
 
 ```ts
 export interface ExpandedQuery {
@@ -301,7 +301,7 @@ Parsing rules:
 
 The pipeline then drops `incorrect` chunks and stores `score / 5` on the rest. The step output also counts verdicts by retrieval source (`vector`, `keyword`, `both`), which the timeline shows as a table.
 
-**CRAG-style reformulation.** With `enable_crag` on, the evaluator sets `needs_requery` when at least 40% of the chunks are `incorrect` or fewer than 60% are `correct`. It then makes a second JSON-mode call (purpose `reformulate_queries`) asking for 2-3 alternative search queries, as `{"reformulated_queries": [...]}`, given the question and the first 100 characters of each `incorrect` chunk (inside the wrapper). If every chunk is `ambiguous`, that list is empty. A failed call or parse leaves no reformulations. The pipeline never reads `needs_requery`: reformulations are used only in `deep`, and only when the reasoner also returned follow-ups (I-R2).
+**CRAG-style reformulation.** With `enable_crag` on, the evaluator sets `needs_requery` when at least 40% of the chunks are `incorrect` or fewer than 60% are `correct`. It then makes a second JSON-mode call (purpose `reformulate_queries`) asking for 2-3 alternative search queries, as `{"reformulated_queries": [...]}`, given the question and the first 100 characters of each `incorrect` chunk (inside the wrapper). If every chunk is `ambiguous`, that list is empty. A failed call or parse leaves no reformulations. The pipeline never reads `needs_requery`: reformulations are used only in `deep`, and only when the reasoner also returned follow-ups ([#102](https://github.com/SteveVitali/SonOfSteve/issues/102)).
 
 ```ts
 export interface EvaluationResult {
@@ -370,7 +370,7 @@ if (retrievalCalls >= config.max_retrieval_calls) throw new BudgetExhaustedError
 if (elapsed >= config.max_wall_time_ms) throw new BudgetExhaustedError("wall_time");
 ```
 
-`BudgetExhaustedError` isn't a failure: the runner synthesizes from whatever it has accumulated, sets the status to `budget_exhausted`, saves the session and returns a normal result. If it stopped between retrieval and evaluation, the context holds unevaluated chunks in RRF order with their raw scores (chunks kept from an earlier round keep their LLM score). Because the checks run only between stages, a single stage can go past a limit (I-R3).
+`BudgetExhaustedError` isn't a failure: the runner synthesizes from whatever it has accumulated, sets the status to `budget_exhausted`, saves the session and returns a normal result. If it stopped between retrieval and evaluation, the context holds unevaluated chunks in RRF order with their raw scores (chunks kept from an earlier round keep their LLM score). Because the checks run only between stages, a single stage can go past a limit ([#103](https://github.com/SteveVitali/SonOfSteve/issues/103)).
 
 A `deep` run stops at the first of:
 
@@ -382,7 +382,7 @@ A `deep` run stops at the first of:
 | Reasoner returned no follow-up queries | after reasoning |
 | A budget runs out | before each stage |
 
-On the last round, an insufficient verdict with follow-ups still runs the follow-up expansion, whose queries are never searched (I-R2).
+On the last round, an insufficient verdict with follow-ups still runs the follow-up expansion, whose queries are never searched ([#102](https://github.com/SteveVitali/SonOfSteve/issues/102)).
 
 ### Failures and fallbacks
 
@@ -441,9 +441,9 @@ The agent ([`agentLoop.ts`](../src/server/kb/research/agent/agentLoop.ts)) lets 
 3. Run `runSynthesizer` over the accumulated chunks, with the `synthesize_answer` summary (if any) as the reasoning trace.
 4. Mark the session `completed` and save it. Running out of budget also ends as `completed`, not `budget_exhausted`.
 
-Calls made inside tools are counted through a `Proxy` around the LLM client, so `evaluate_relevance` and `generate_hyde` use up the same `max_llm_calls`. They aren't recorded as LLM call records, though, so the session's metrics and cost leave them out (I-R1).
+Calls made inside tools are counted through a `Proxy` around the LLM client, so `evaluate_relevance` and `generate_hyde` use up the same `max_llm_calls`. They aren't recorded as LLM call records, though, so the session's metrics and cost leave them out ([#101](https://github.com/SteveVitali/SonOfSteve/issues/101)).
 
-Chunks accumulate in the order the tools found them. The final context takes the first `max_chunks_per_query` (10), not the most relevant ones, and `evaluate_relevance` doesn't remove or reorder anything (I-R1).
+Chunks accumulate in the order the tools found them. The final context takes the first `max_chunks_per_query` (10), not the most relevant ones, and `evaluate_relevance` doesn't remove or reorder anything ([#101](https://github.com/SteveVitali/SonOfSteve/issues/101)).
 
 ### Tools
 
@@ -467,7 +467,7 @@ An unknown tool name returns `Unknown tool: <name>`. Tool errors (a failed embed
 
 ### What the session records
 
-Each turn is a `reasoning` step holding the turn's LLM call record, and each tool call is a `retrieval` step with the tool name, its arguments, and a 300-character preview of the result. Because steps are stored when they finish, a turn's tool steps appear before the turn's own step. Tool steps hold no `RetrievalRecord`, so `metrics.retrieval_calls` is 0 for agent runs (I-R1). Search results open with a `Found N results` line and the untrusted-text note, so their 300-character preview shows little of the result (I-NEW-audit-preview).
+Each turn is a `reasoning` step holding the turn's LLM call record, and each tool call is a `retrieval` step with the tool name, its arguments, and a 300-character preview of the result. Because steps are stored when they finish, a turn's tool steps appear before the turn's own step. Tool steps hold no `RetrievalRecord`, so `metrics.retrieval_calls` is 0 for agent runs ([#101](https://github.com/SteveVitali/SonOfSteve/issues/101)). Search results open with a `Found N results` line and the untrusted-text note, so their 300-character preview shows little of the result ([#128](https://github.com/SteveVitali/SonOfSteve/issues/128)).
 
 ## Untrusted text in research prompts
 
@@ -617,7 +617,7 @@ Sessions live in the MongoDB `research_sessions` collection ([`auditRepo.ts`](..
 | `{ status: 1 }` | status filter (repository only; no route exposes it) |
 | `{ "consumer.type": 1, "consumer.id": 1 }` | consumer filter |
 
-`saveResearchSession` upserts the whole session by `session_id` once, when the run completes, runs out of budget or fails (I-R5). Reads leave out `_id`. Sessions never expire, and `deleteResearchSession` exists but no route calls it.
+`saveResearchSession` upserts the whole session by `session_id` once, when the run completes, runs out of budget or fails ([#105](https://github.com/SteveVitali/SonOfSteve/issues/105)). Reads leave out `_id`. Sessions never expire, and `deleteResearchSession` exists but no route calls it.
 
 ### Metrics
 
@@ -672,7 +672,7 @@ The **Research** tab (`/research`, [`ResearchPage.tsx`](../src/ui/src/components
 
 **Global Research Config.** A strategy picker ("Off (basic vector search)", Simple, Deep, Agent) and a token budget field (500-32,000 in steps of 500; default 2,000), saved as `kb_research_strategy` and `kb_context_max_tokens` in `routing-config.yaml`. The card says plainly that they apply only to system prompts that use the older `{KB_CONTEXT}` placeholder; with the shipped `{CONTEXT}` prompt they have no effect. See [Legacy KB context](#legacy-kb-context-and-the-research-page-settings).
 
-**Research Playground** ([`ResearchPlayground.tsx`](../src/ui/src/components/kb/ResearchPlayground.tsx)). Pick a strategy (default `deep`), optionally type a research model ID (sent as `config_overrides.model`; the server drops IDs that don't match the pattern), toggle scopes (all five on by default) and run a query. The request streams NDJSON: while it runs, the card shows the current stage and running counts of `llm_call` and `retrieval` events. When it finishes, it shows the metrics, the pipeline timeline from `result.audit`, the retrieved chunks and the reasoning trace (both collapsed), and the context string in a panel labelled "Synthesized Answer", although it is the raw retrieved context, not an LLM answer (I-R6). The playground has no controls for the `enable_*` flags or budgets.
+**Research Playground** ([`ResearchPlayground.tsx`](../src/ui/src/components/kb/ResearchPlayground.tsx)). Pick a strategy (default `deep`), optionally type a research model ID (sent as `config_overrides.model`; the server drops IDs that don't match the pattern), toggle scopes (all five on by default) and run a query. The request streams NDJSON: while it runs, the card shows the current stage and running counts of `llm_call` and `retrieval` events. When it finishes, it shows the metrics, the pipeline timeline from `result.audit`, the retrieved chunks and the reasoning trace (both collapsed), and the context string in a panel labelled "Synthesized Answer", although it is the raw retrieved context, not an LLM answer ([#106](https://github.com/SteveVitali/SonOfSteve/issues/106)). The playground has no controls for the `enable_*` flags or budgets.
 
 **Strategy Comparison** ([`StrategyComparison.tsx`](../src/ui/src/components/kb/StrategyComparison.tsx)). Runs one query with `simple`, `deep` and `agent` in parallel, as three non-streaming requests and three sessions, and shows each one's metrics, chunk count and a 300-character preview of its context that expands to the whole string (labelled "Answer"; I-R6).
 
@@ -726,7 +726,7 @@ End to end:
 5. **Run.** `researchKnowledgeBases` runs with consumer `{ type: "chat", id: "routing:<user id>" }`. If `timeout_ms` is set, the executor stops waiting after that long and treats it as a failure; the run itself carries on and is saved when it ends.
 6. **Answered.** If the run returned chunks, `synthesizeForUser` writes the answer with the shared research client and the strategy profile's `max_chunks_per_query`. If that call fails, the reply is "I found N relevant passages in the knowledge bases but couldn't write an answer from them. Please try again in a moment.", with no chunk text, file names or error text, because raw document text must not reach chat (AGENTS.md rule 7). If nothing was found, or the answer is empty, the reply says the search found nothing relevant and suggests rephrasing or checking that the KBs are enabled.
 7. **Formatted.** If `reply_template` is set, it is rendered in place of the answer or the nothing-found text, with `answer`, `strategy`, `session_id`, `iterations`, `retrieval_calls`, `chunks_used` and `total_duration_ms` (plus `args` and `ctx`). Unless `show_trace` is false, an italic footer adds the strategy, retrieval count, chunks used, the iteration count when above 1, and the duration in seconds. A routing reply other than "On it." goes in front.
-8. **Failed.** If the run throws, the reply is the `reply_error` template with `{{error}}`, or `Knowledge base search failed: <error>` without one. The shipped template includes the error message.
+8. **Failed.** If the run throws, the reply is the `reply_error` template with `{{error}}`, or `Knowledge base search failed: <error>` without one. The shipped template includes the error message, after `chatSafeError()` has redacted secrets, collapsed it to one line and capped it at 300 characters, since a provider error can carry its raw response body ([`executors/context.ts`](../src/server/routing/executors/context.ts)).
 
 The action logs `research:<strategy> session=<session_id>` as the action taken, so the session can be found in Research History.
 
@@ -750,7 +750,7 @@ The `generate_image` executor reuses `runEvaluator` with the shared research cli
 
 ## Retrieval eval
 
-`npm run eval:retrieval -- --data <dataset>` ([`src/evals/retrieval/run.ts`](../src/evals/retrieval/run.ts)) scores keyword, vector and hybrid search and the three research strategies on a labelled dataset, with Recall@10, nDCG@10, median latency and LLM cost per query. It builds a temporary index and, when a research strategy is chosen, an in-memory MongoDB, and runs research with scopes `["all"]` and a fixed owner. Without `--run` it only prints a cost estimate. With `--run` it runs the methods chosen with `--methods`; every method except keyword search makes billed embedding or LLM calls. Its research cost comes from `metrics.estimated_cost_usd`, so it leaves out the agent's tool calls (I-R1).
+`npm run eval:retrieval -- --data <dataset>` ([`src/evals/retrieval/run.ts`](../src/evals/retrieval/run.ts)) scores keyword, vector and hybrid search and the three research strategies on a labelled dataset, with Recall@10, nDCG@10, median latency and LLM cost per query. It builds a temporary index and, when a research strategy is chosen, an in-memory MongoDB, and runs research with scopes `["all"]` and a fixed owner. Without `--run` it only prints a cost estimate. With `--run` it runs the methods chosen with `--methods`; every method except keyword search makes billed embedding or LLM calls. Its research cost comes from `metrics.estimated_cost_usd`, so it leaves out the agent's tool calls ([#101](https://github.com/SteveVitali/SonOfSteve/issues/101)).
 
 ## Not built
 
@@ -769,12 +769,15 @@ Directions from the original design that the code doesn't have:
 
 ## Known limits
 
-- Agent runs under-report and pick chunks by discovery order: LLM calls inside `evaluate_relevance` and `generate_hyde` count toward the budget but not toward `metrics.llm_calls` or cost; tool steps record no retrievals, so `retrieval_calls` is 0 and `max_retrieval_calls` isn't enforced; the final context takes the first chunks found; and text sent with tool calls is added to the history twice. (I-R1)
-- The round loop wastes calls and mislabels follow-ups: `simple` can spend a reformulation call it never uses; `deep` uses reformulations only when the reasoner also asked for follow-ups and never reads `needs_requery`; the last round embeds follow-ups it never searches, so `metrics.iterations` can read `max_iterations + 1`; follow-ups are labelled `decomposed`; the question is searched again every round; and chunks the evaluator dropped count as new when found again. (I-R2)
-- Budgets can be overshot: checks run only between stages, the evaluation stage can make two calls, one retrieval stage can add many records, wall time isn't enforced inside a request that can take 120 s, and `kb_search` has no timeout unless `timeout_ms` is set. (I-R3)
-- The web route doesn't check that `scopes` is an array (a string makes the KB query fail), and the worker route's error handler tries to send a 500 after NDJSON streaming has started. (I-R4)
-- Sessions are saved only at the end, so a crash leaves no record and `running` is never stored, and a failed session doesn't keep its error message. (I-R5)
-- The playground's "Synthesized Answer" panel and Strategy Comparison's "Answer" show the raw retrieved context, not an LLM answer. (I-R6)
-- `complexity` and `recommended_strategy` are never used, the agent loop's `persistSession` force-casts its argument, and there are no tests for query analysis, query expansion or the pipeline's round loop. (I-R7)
-- Similarity and BM25 scores are mixed: a keyword-only hit carries its raw BM25 value as `score`, which skips `min_similarity_score`, feeds `top_score` (shown in the timeline as a percentage), prints as `score:` in the rerank prompt and agent tool results, and is compared across KBs by `keyword_search`. (I-KB1)
-- The agent's audit preview of tool results now shows mostly the untrusted-text note, not the result. (I-NEW-audit-preview)
+- Agent runs under-report and pick chunks by discovery order: LLM calls inside `evaluate_relevance` and `generate_hyde` count toward the budget but not toward `metrics.llm_calls` or cost; tool steps record no retrievals, so `retrieval_calls` is 0 and `max_retrieval_calls` isn't enforced; the final context takes the first chunks found; and text sent with tool calls is added to the history twice. ([#101](https://github.com/SteveVitali/SonOfSteve/issues/101))
+- The round loop wastes calls and mislabels follow-ups: `simple` can spend a reformulation call it never uses; `deep` uses reformulations only when the reasoner also asked for follow-ups and never reads `needs_requery`; the last round embeds follow-ups it never searches, so `metrics.iterations` can read `max_iterations + 1`; follow-ups are labelled `decomposed`; the question is searched again every round; and chunks the evaluator dropped count as new when found again. ([#102](https://github.com/SteveVitali/SonOfSteve/issues/102))
+- Budgets can be overshot: checks run only between stages, the evaluation stage can make two calls, one retrieval stage can add many records, wall time isn't enforced inside a request that can take 120 s, and `kb_search` has no timeout unless `timeout_ms` is set. ([#103](https://github.com/SteveVitali/SonOfSteve/issues/103))
+- The web route doesn't check that `scopes` is an array (a string makes the KB query fail), and the worker route's error handler tries to send a 500 after NDJSON streaming has started. ([#104](https://github.com/SteveVitali/SonOfSteve/issues/104))
+- Sessions are saved only at the end, so a crash leaves no record and `running` is never stored, and a failed session doesn't keep its error message. ([#105](https://github.com/SteveVitali/SonOfSteve/issues/105))
+- The playground's "Synthesized Answer" panel and Strategy Comparison's "Answer" show the raw retrieved context, not an LLM answer. ([#106](https://github.com/SteveVitali/SonOfSteve/issues/106))
+- `complexity` and `recommended_strategy` are never used, the agent loop's `persistSession` force-casts its argument, and there are no tests for query analysis, query expansion or the pipeline's round loop. ([#107](https://github.com/SteveVitali/SonOfSteve/issues/107))
+- Similarity and BM25 scores are mixed: a keyword-only hit carries its raw BM25 value as `score`, which skips `min_similarity_score`, feeds `top_score` (shown in the timeline as a percentage), prints as `score:` in the rerank prompt and agent tool results, and is compared across KBs by `keyword_search`. ([#92](https://github.com/SteveVitali/SonOfSteve/issues/92))
+- The agent's audit preview of tool results now shows mostly the untrusted-text note, not the result. ([#128](https://github.com/SteveVitali/SonOfSteve/issues/128))
+- The deep strategy's reasoning trace and the agent's `synthesize_answer` summary are model output derived from retrieved text, but they enter later prompts outside the untrusted wrapper. ([#139](https://github.com/SteveVitali/SonOfSteve/issues/139))
+- Extra HyDE answers aren't capped to the number of queries, because the loop's bound grows as it adds them. ([#140](https://github.com/SteveVitali/SonOfSteve/issues/140))
+- The evaluator doesn't drop repeated indexes in the rerank reply, so a chunk listed twice is kept twice. ([#129](https://github.com/SteveVitali/SonOfSteve/issues/129))

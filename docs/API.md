@@ -348,7 +348,7 @@ The route takes `owner` from the body, so the internal token (also the web login
 
 - `context` — the assembled context string (KB + Memory items, ranked and serialized within token budget), wrapped in a `<retrieved_context>` block marked as data, not instructions; `""` when nothing was found
 - `profile` — the user profile from the memory system, also wrapped as untrusted data, or `""`. The bundled worker discards it
-- `metadata.reranker_called` — whether the LLM reranker was invoked (only runs when both KB and Memory have results)
+- `metadata.reranker_called` — whether the reranking step ran, which needs results from both KB and Memory. It is also `true` when the step fell back to score order (no key, or a failed call)
 - `metadata.deep_escalation` — whether the system auto-escalated to the deep research pipeline due to insufficient context
 
 ---
@@ -1580,7 +1580,7 @@ Returns the sync engine's state, backfill progress, rate limits and cached count
   "enabled": true,
   "running": true,
   "active_task": { "type": "backfill-chunk", "started_at": "..." },
-  "backfill": { "total_chunks": 14, "completed_chunks": 10, "failed_chunks": 1, "prs_total": 2847, "in_progress_chunk": "prs:acme:2026-02-23..2026-03-23", "oldest_data_available": "...", "newest_data_available": "..." },
+  "backfill": { "total_chunks": 14, "completed_chunks": 10, "failed_chunks": 1, "prs_total": 2847, "in_progress_chunk": "prs:acme:2026-01-26..2026-02-23", "oldest_data_available": "...", "newest_data_available": "..." },
   "rate_limit": { "rest": { "remaining": 4500, "limit": 5000, "resets_at": "..." }, "search": { "tokens_available": 28, "limit": 30 }, "backfill_budget_available": 3500 },
   "cached_counts": { "prs": 2911, "open_prs": 64, "members": 127, "teams": 9 },
   "hot_sync": { "last_run_at": "...", "next_run_at": "...", "interval_seconds": 900 },
