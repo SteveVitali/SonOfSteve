@@ -62,6 +62,20 @@ function writeAttachments(sosDir: string, attachments: JobAttachment[]): string[
 
 type AttachmentPath = { path: string; mimetype: string; size_bytes: number };
 
+/**
+ * Format a fetched Slack thread for a job prompt. Coding and plan jobs share it so
+ * both mark messages from people who can't direct the bot (see auth/chatAccess.ts):
+ * the ` · untrusted]` mark is what makes buildContextSections add its guidance.
+ */
+export function formatThreadContext(
+  messages: Array<{ user?: string; text?: string; trusted?: boolean }>,
+): string {
+  return messages
+    .map((m) => `[${m.user}${m.trusted === false ? " · untrusted" : ""}]: ${m.text}`)
+    .join("\n")
+    .slice(0, 5000);
+}
+
 /** Shared prompt sections: thread context, attachments, repo info, commands, KB context. */
 function buildContextSections(
   repo: RepoEntry,

@@ -570,7 +570,7 @@ son-of-steve/
 │   ├── worker/                # sos-worker process
 │   │   ├── index.ts           # Entry point: register, start loops, connect WS
 │   │   ├── config.ts          # Environment variable parsing
-│   │   ├── apiClient.ts       # Typed HTTP client for server API (KB search, research pipeline w/ NDJSON streaming)
+│   │   ├── apiClient.ts       # Typed HTTP client for the server's worker API (jobs, events, worker status, unified context, Slack threads)
 │   │   ├── poller.ts          # Poll → claim → report status → execute → repeat
 │   │   ├── heartbeat.ts       # Interval-based lease extension manager
 │   │   ├── events.ts          # Event emission helper
