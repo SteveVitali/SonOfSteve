@@ -30,13 +30,17 @@ export async function executeGithubQuery(
   const instantTypes = execDef.instant_types || [...GITHUB_INSTANT_QUERIES];
   const summaryTypes = execDef.summary_types || [...GITHUB_SUMMARY_QUERIES];
 
+  // Pass only what the user asked for. The org, team and username otherwise
+  // come from resolveGitHubConfig (Settings > env > default), as for sync and
+  // the UI; ctx.github* hold only the env values, so passing them as overrides
+  // would beat Settings.
+
   // Instant queries — read from MongoDB
   if (instantTypes.includes(queryType)) {
     try {
       const result = await executeInstantQueryFromMongo(queryType, {
-        githubUsername: ctx.githubUsername,
-        org: action.args.org || ctx.githubOrg,
-        team_slug: action.args.team_slug || ctx.githubTeamSlug,
+        org: action.args.org,
+        team_slug: action.args.team_slug,
         time_range: action.args.time_range,
       });
       const formatted = formatInstantQueryFromMongo(result);
@@ -72,9 +76,9 @@ export async function executeGithubQuery(
       const formatted = await executeRecapInline(
         queryType as "my_recap" | "team_recap" | "user_recap",
         {
-          org: action.args.org || ctx.githubOrg,
-          team_slug: action.args.team_slug || ctx.githubTeamSlug,
-          github_username: action.args.github_username || ctx.githubUsername,
+          org: action.args.org,
+          team_slug: action.args.team_slug,
+          github_username: action.args.github_username,
           time_range: action.args.time_range,
         },
         recapLlmProvider,
