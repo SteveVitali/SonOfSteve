@@ -166,7 +166,7 @@ Retrieved knowledge-base and memory text is always wrapped in a `<retrieved_cont
 
 | Variable | Default | Description |
 |---|---|---|
-| `SOS_JOB_KB_CONTEXT` | `false` | (Worker) add knowledge-base and memory context to coding-job prompts. Off by default, because retrieved text can include documents, chat or PRs written by other people |
+| `SOS_JOB_KB_CONTEXT` | `false` | (Worker) add knowledge-base and memory context to coding-job and plan-job prompts. Off by default, because retrieved text can include documents, chat or PRs written by other people |
 
 The reranker model can also be overridden via `model-config.yaml`:
 
