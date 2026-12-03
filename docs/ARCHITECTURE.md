@@ -100,7 +100,7 @@ Nineteen collections:
 - **`knowledge_bases`** — Knowledge base metadata (name, scopes, embedding config, stats).
 - **`kb_documents`** — Per-document metadata for ingested files (name, size, chunk count).
 - **`kb_upload_jobs`** — Upload job tracking for async ingestion.
-- **`research_sessions`** — Research pipeline audit logs (query, strategy, config, steps with LLM/retrieval call records, metrics, consumer link).
+- **`research_sessions`** — Research pipeline audit logs (query, scopes, config including the strategy, status, steps with LLM/retrieval call records, consumer link). Metrics aren't stored; they're computed from the steps. See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md#audit-logging-and-sessions).
 - **`github_org_members`** — Cached GitHub org member profiles.
 - **`github_teams`** — Cached GitHub team metadata.
 - **`github_prs`** — Cached pull request documents with review and comment stats.
@@ -142,7 +142,7 @@ A React + Vite SPA that calls `/api/web/*` endpoints. Authenticated via the same
 - **Workers** — live worker health dashboard with per-loop status, spawn new workers, shutdown, live log terminal with Claude output streaming via SSE
 - **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (cached PRs with filtering by scope, repo, author, status), **Contributions** (charts and leaderboards, team/member browser), **Sync** (backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (in-browser YAML editor for the repo registry), and **Settings** (org, team, history depth, sync intervals, token validation)
 - **Knowledge** — create/manage knowledge bases, upload documents or folders (with real-time per-file progress), test semantic search in the KBPlayground, configure scopes and chunking parameters, **RAPTOR tree** visualization (build/rebuild indices, interactive cluster hierarchy explorer)
-- **Research** — global research config controls (chat/Slack strategy, max context tokens persisted to routing-config.yaml), **Research Playground** (run queries with simple/deep/agent strategies, real-time NDJSON-streamed pipeline timeline, model selector), **Strategy Comparison** (all strategies side by side on one query), and **Research History** (paginated session browser with timeline drill-down)
+- **Research** — global research config (chat strategy and token budget saved to routing-config.yaml; they apply only to system prompts that use the legacy `{KB_CONTEXT}` placeholder, not the default `{CONTEXT}`), **Research Playground** (run queries with simple/deep/agent strategies and an optional model, with live NDJSON progress and the pipeline timeline), **Strategy Comparison** (all strategies side by side on one query), and **Research History** (paginated session browser with timeline drill-down). See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md)
 - **Memory** — browse and search persistent memories (facts, reflections, user profiles), view interaction episodes with extracted memories and feedback signals, manually edit or invalidate memories, trigger reflection, and edit memory system configuration
 - **Routing** — visual editor for the YAML-driven routing config: structured parameter editing, type-aware execution editors for all 14 execution types, reply template management, with a raw YAML fallback view
 - **Models** — view and override model assignments for all roles (routing, titleGeneration, research, raptorSummarization, embedding, imageGeneration, memory, context) with autocomplete from available models
@@ -332,7 +332,7 @@ Each action has an `execution` block that determines what happens when the LLM p
 | `leave_channel` | Leave the current Slack channel |
 | `dispatch` | Route to sub-executions based on a parameter value (polymorphic dispatch) |
 | `generate_image` | Generate an image from a text prompt, optionally enriched with KB context |
-| `research` | Run the advanced research pipeline against knowledge bases (supports simple/deep/agent strategies) |
+| `research` | Run the research pipeline against knowledge bases (simple/deep/agent) and answer with an LLM-written reply citing its sources. Owner-only. Used by the `kb_search` action, which is off by default ([details](RESEARCH_PIPELINE.md#research-as-a-chat-action)) |
 
 ### Template Engine
 
@@ -517,7 +517,7 @@ son-of-steve/
 │   │   │   ├── uploadRepo.ts      # MongoDB CRUD for durable upload job tracking (per-file status, progress)
 │   │   │   ├── index.ts           # Barrel export
 │   │   │   ├── research/          # Advanced RAG research pipeline
-│   │   │   │   ├── pipeline.ts        # Pipeline runner/orchestrator (simple + deep strategies, budget enforcement)
+│   │   │   │   ├── pipeline.ts        # Runner for simple + deep (stage order, round loop, convergence, budgets); hands agent runs to agentLoop
 │   │   │   │   ├── llmClient.ts       # Lightweight OpenAI-compatible LLM client for research reasoning calls
 │   │   │   │   ├── auditLog.ts        # AuditEmitter + StepRecorder for structured audit logging
 │   │   │   │   ├── auditRepo.ts       # MongoDB CRUD for research_sessions collection
@@ -525,12 +525,12 @@ son-of-steve/
 │   │   │   │   ├── stages/
 │   │   │   │   │   ├── queryAnalyzer.ts   # Query decomposition, complexity classification, step-back queries
 │   │   │   │   │   ├── queryExpander.ts   # HyDE hypothetical document generation + multi-query embedding
-│   │   │   │   │   ├── retriever.ts       # Multi-query vector search wrapper (wraps existing twoStageSearch)
+│   │   │   │   │   ├── retriever.ts       # Per query and KB: vector probe, then hybridSearch (vector + FTS5, RRF)
 │   │   │   │   │   ├── evaluator.ts       # LLM reranking + CRAG relevance evaluation + re-query generation
-│   │   │   │   │   ├── reasoner.ts        # Iterative follow-up retrieval (convergence detection)
-│   │   │   │   │   └── synthesizer.ts     # Final context assembly with inline citations
+│   │   │   │   │   ├── reasoner.ts        # Sufficiency check and follow-up queries for the next deep round
+│   │   │   │   │   └── synthesizer.ts     # Context string with inline citations; LLM-written answer for kb_search
 │   │   │   │   └── agent/
-│   │   │   │       ├── agentLoop.ts       # ReAct agent loop (Phase 4)
+│   │   │   │       ├── agentLoop.ts       # ReAct agent loop: tool-calling turns, LLM-call and wall-time budgets
 │   │   │   │       ├── agentTools.ts      # Tool definitions: search_kb, keyword_search, evaluate_relevance, generate_hyde, etc.
 │   │   │   │       └── agentPrompts.ts    # Agent system prompt builder
 │   │   │   └── raptor/            # RAPTOR tree preprocessing
@@ -620,7 +620,7 @@ son-of-steve/
 │               ├── registry/      # RepoRegistryEditor
 │               ├── routing/       # RoutingConfigEditor, ParameterListEditor, ExecutionEditor
 │               ├── models/        # ModelsPage, ModelAutocomplete
-│               ├── research/      # ResearchPage (global config, strategy comparison)
+│               ├── research/      # ResearchPage (global config; hosts the playground, comparison and history from kb/)
 │               └── shared/        # PageHeader, NavTab, HoverRow, Badge, Spinner, etc.
 │
 ├── docs/                  # Documentation

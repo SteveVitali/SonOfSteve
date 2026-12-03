@@ -103,7 +103,7 @@ Vector search (knowledge base and memory) uses **cosine similarity**, from 0 (un
 
 ## Research Pipeline (LLM)
 
-The research pipeline uses a separate, typically cheaper LLM for its internal reasoning calls (query analysis, evaluation, reasoning, agent loop). This is independent of the main LLM provider used for Slack/chat routing.
+The research pipeline uses a separate, typically cheaper LLM at an OpenAI-compatible endpoint: for query analysis, HyDE, reranking and grading, query reformulation, reasoning, the agent loop and its tools, `kb_search` answers, and KB-enriched image prompts (chunk filtering and the rewrite). It is independent of the main LLM provider used for Slack/chat routing, and doesn't use the provider settings in `model-config.yaml`. RAPTOR summaries and the memory pipelines use the same key and base URL with their own model roles. How research works: [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md).
 
 | Variable | Required | Description |
 |---|---|---|
@@ -113,7 +113,7 @@ The research pipeline uses a separate, typically cheaper LLM for its internal re
 | `SOS_RESEARCH_LLM_TEMPERATURE` | No (default: not sent) | Temperature for research LLM calls. Leave unset for Claude models, which reject sampling parameters. |
 | `SOS_RESEARCH_LLM_MAX_TOKENS` | No (default: `2048`) | Max output tokens per research LLM call. |
 
-The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls. Other `config_overrides` are limited to the stage toggles and budgets, clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); LLM calls made inside agent tools count toward the budget. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
+A research model changed on the Models page, or in `model-config.yaml`, applies to the next call without a restart. The model can also be overridden per run via the Research Playground's model field or `config_overrides.model` in API calls. Other `config_overrides` are limited to the five stage toggles, the budgets (`max_iterations`, `max_llm_calls`, `max_retrieval_calls`, `max_wall_time_ms`) and the retrieval settings (`max_chunks_per_query`, `min_similarity_score`, `dedup_threshold`), clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); see [Overrides](RESEARCH_PIPELINE.md#overrides). LLM calls made inside agent tools count toward the agent's budget, though not toward its reported metrics. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
 
 ## Model Configuration
 
@@ -214,14 +214,14 @@ Memory configuration can also be edited at runtime via `PUT /api/web/memory/conf
 
 ## Routing Config: Research Strategy
 
-The `routing-config.yaml` supports an optional `kb_research_strategy` field at the top level to enable the research pipeline for chat/Slack KB context injection:
+`routing-config.yaml` accepts two optional top-level fields for the **legacy** `{KB_CONTEXT}` placeholder. The Research page's Global Research Config card edits them.
 
 ```yaml
-kb_research_strategy: "simple"  # "simple", "deep", or "agent" — omit to use basic vector search
-kb_context_max_tokens: 4000     # max token budget for KB context (optional)
+kb_research_strategy: "simple"  # "simple", "deep", or "agent"; omit for a plain KB search
+kb_context_max_tokens: 2000     # KB context budget at 4 characters per token (default 2000)
 ```
 
-When set, the message router uses the research pipeline (instead of basic vector search) to build KB context for LLM calls. This applies to both Slack and web chat conversations.
+They apply only when the system prompt template has no `{CONTEXT}` placeholder (or unified context assembly fails). Then, for every trusted chat message on Slack, Discord or web chat, the router runs research with that strategy (scopes `chat` and `all`), cuts its context to the budget, and fills `{KB_CONTEXT}`; if research fails it falls back to a plain KB search. The shipped template uses `{CONTEXT}`, which unified context assembly fills (its budget is `SOS_CONTEXT_MAX_TOKENS`), so these fields have no effect by default. See [Legacy KB context](RESEARCH_PIPELINE.md#legacy-kb-context-and-the-research-page-settings).
 
 ## Worker
 

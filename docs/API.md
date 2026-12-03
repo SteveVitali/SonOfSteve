@@ -1238,7 +1238,7 @@ Drops and rebuilds the FTS5 keyword index from all level-0 chunks in the vector 
 POST /api/web/kb/research
 ```
 
-Runs the advanced RAG research pipeline on a query against selected knowledge base scopes.
+Runs the research pipeline on a query against selected knowledge base scopes. Answers 503 when the `research` capability is off (it needs an embedding key and a research LLM key). How the strategies work: [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md).
 
 **Body:**
 ```json
@@ -1251,12 +1251,15 @@ Runs the advanced RAG research pipeline on a query against selected knowledge ba
 }
 ```
 
-- `strategy` — `"simple"`, `"deep"`, or `"agent"` (default: `"simple"`)
-- `config_overrides` — optional partial `ResearchConfig` to override strategy defaults (budget caps, stage toggles, model)
+- `query` — required string
+- `scopes` — optional (default: `["chat"]`); must be an array of KB scopes. KBs scoped `all` always match
+- `strategy` — `"simple"`, `"deep"`, or `"agent"`. A missing strategy means `"deep"`; an unrecognized one falls back to `"simple"`
+- `config_overrides` — optional partial `ResearchConfig`. Only these fields are kept, and numbers are clamped: `max_iterations` (1-10), `max_llm_calls` (1-30), `max_retrieval_calls` (1-50), `max_wall_time_ms` (1,000-120,000), `max_chunks_per_query` (1-20), `min_similarity_score` (0-1), `dedup_threshold` (0.5-1), the five `enable_*` booleans, and `model` (a model ID matching `^[A-Za-z0-9][\w.:/@-]{0,127}$`). Anything else, including `strategy`, is dropped
+- `owner` — optional; limits the search to KBs owned by that ID
 
 #### Streaming mode (NDJSON)
 
-When the request includes `Accept: text/x-ndjson`, the endpoint streams real-time pipeline events as newline-delimited JSON, followed by the final result as the last line.
+When the request includes `Accept: text/x-ndjson`, the endpoint streams real-time pipeline events as newline-delimited JSON, followed by the final result as the last line. If the run fails after streaming has started, the last line is `{"type": "session_error", "error": "..."}` instead.
 
 **Event types:**
 
@@ -1265,9 +1268,9 @@ When the request includes `Accept: text/x-ndjson`, the endpoint streams real-tim
 | `session_start` | `session_id`, `strategy` | Pipeline started |
 | `step_start` | `stage`, `iteration` | A pipeline stage is beginning |
 | `llm_call` | `purpose`, `duration_ms`, `model` | An LLM call completed |
-| `retrieval` | `kb`, `results`, `top_score` | A vector search completed |
-| `step_complete` | `stage`, `duration_ms`, `details` | A pipeline stage finished |
-| `session_complete` | `session_id`, `total_ms`, `llm_calls`, `cost_usd` | Pipeline finished |
+| `retrieval` | `kb`, `results`, `top_score`, `vector_hits`, `keyword_hits`, `both_hits` | One expanded query was searched (probe, then hybrid vector + keyword search) across every in-scope KB. `kb` is the comma-joined IDs of the KBs whose probe passed |
+| `step_complete` | `stage`, `duration_ms`, `details` | A pipeline stage finished; `details` holds stage-specific counts |
+| `session_complete` | `session_id`, `total_ms`, `llm_calls`, `cost_usd` | Pipeline finished, normally or because a budget ran out (see the result's `audit.status`) |
 | `session_error` | `session_id`, `error` | Pipeline failed |
 | `result` | Full `ResearchResult` fields | Final result (last line) |
 
@@ -1304,7 +1307,7 @@ Without the `Accept: text/x-ndjson` header, the endpoint returns a single JSON `
 GET /api/web/kb/research/sessions?limit=20&offset=0&strategy=deep&consumer_type=playground&consumer_id=...
 ```
 
-Returns past research sessions. All query params are optional.
+Returns past research sessions, newest first. All query params are optional: `limit` (default 20, clamped to 1-100), `offset`, `strategy`, `consumer_type`, `consumer_id`. Each session includes all its steps. Metrics aren't stored; compute them from the steps.
 
 **Response:**
 ```json
@@ -1330,7 +1333,7 @@ Returns the full research session with all steps, LLM call records, and retrieva
 POST /api/worker/kb/research
 ```
 
-Worker-facing research endpoint. Same as the web endpoint but with `consumer` instead of `owner`.
+Worker-facing research endpoint. It differs from the web endpoint: `scopes` is required and must be an array, a missing `strategy` means `"deep"`, `config_overrides` and `owner` aren't accepted, and `consumer` is stored on the session as sent. No worker code calls it today; jobs get KB context from `POST /api/worker/context`.
 
 **Body:**
 ```json
