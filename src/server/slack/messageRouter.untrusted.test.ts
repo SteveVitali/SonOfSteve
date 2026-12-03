@@ -43,7 +43,9 @@ vi.mock("../routing/index.js", async () => {
   };
 });
 
-const { initMessageRouter, routeMessage } = await import("./messageRouter.js");
+const { fillPromptPlaceholders, initMessageRouter, routeMessage } = await import(
+  "./messageRouter.js"
+);
 
 function provider() {
   const chat = vi.fn().mockResolvedValue({ text: "hi", toolCalls: [] });
@@ -98,5 +100,44 @@ describe("routeMessage for untrusted senders", () => {
     const contents = chat.mock.calls[0][0].messages.map((m: { content: string }) => m.content);
     expect(contents[0]).toBe("[U_OWNER]: please fix the login bug");
     expect(contents[1]).toContain("U_STRANGER · untrusted");
+  });
+});
+
+describe("system prompt placeholders", () => {
+  it("inserts retrieved text literally, without expanding $ patterns", async () => {
+    // $' and $` are what String.replace expands to the text after and before the match.
+    assembleContext.mockResolvedValueOnce({
+      context: "run echo $'a' and $`b` then $& and $$",
+      profile: "PROFILE",
+    });
+    const chat = provider();
+    await routeMessage("hi", "U_OWNER", undefined, undefined, { trusted: true });
+    const system: string = chat.mock.calls[0][0].system;
+    expect(system).toContain("Context: run echo $'a' and $`b` then $& and $$\n");
+    expect(system.match(/Jobs:/g)).toHaveLength(1);
+    expect(system.match(/User: /g)).toHaveLength(1);
+  });
+
+  it("doesn't let retrieved text capture another placeholder's value", async () => {
+    assembleContext.mockResolvedValueOnce({
+      context: "see {USER_CONTEXT} here",
+      profile: "PROFILE",
+    });
+    const chat = provider();
+    await routeMessage("hi", "U_OWNER", undefined, undefined, { trusted: true });
+    const system: string = chat.mock.calls[0][0].system;
+    expect(system).toContain("Context: see {USER_CONTEXT} here");
+    expect(system).toContain("User: PROFILE");
+  });
+
+  it("leaves {CONTEXT} empty, not literal, when assembly fails", async () => {
+    assembleContext.mockRejectedValueOnce(new Error("down"));
+    const chat = provider();
+    await routeMessage("hi", "U_OWNER", undefined, undefined, { trusted: true });
+    expect(chat.mock.calls[0][0].system).not.toContain("{CONTEXT}");
+  });
+
+  it("fills every occurrence and leaves unknown names alone", () => {
+    expect(fillPromptPlaceholders("{A}-{A}-{B}", { A: "$&" })).toBe("$&-$&-{B}");
   });
 });
