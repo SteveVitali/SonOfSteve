@@ -732,18 +732,30 @@ Removes a stale/offline worker from the in-memory registry.
 
 **Response (200):** `{ "ok": true }`
 
-### Subscribe to Worker Logs (SSE)
+### Subscribe to All Worker Logs (SSE)
 
 ```
-GET /api/web/workers/:id/logs?loop_index=0
+GET /api/web/worker-logs
 ```
 
-Server-Sent Events stream. First replays buffered log history (last 1000 lines), then streams live output.
+One Server-Sent Events stream for every worker, so a page needs one connection however many log views it shows. It first replays each worker's buffered history (up to 1,000 lines per worker), then streams live lines, including from workers that register later. The web UI uses this.
+
+**Events:**
+- `data: { "worker_id": "...", "loop_index": 0, "task_id": "...", "line": "...", "ts": "..." }`
+- `event: worker-closed`, `data: { "worker_id": "..." }` when a worker deregisters.
+
+### Subscribe to One Worker's Logs (SSE)
+
+```
+GET /api/web/workers/:id/logs?loop=0
+```
+
+The same for one worker; the stream ends when that worker deregisters.
 
 **Query params:**
-- `loop_index` (optional) — filter to a specific worker loop
+- `loop` (optional): only lines from this worker loop.
 
-**Events:** `data: { "loop_index": 0, "task_id": "...", "line": "...", "ts": "..." }`
+**Events:** `data: { "worker_id": "...", "loop_index": 0, "task_id": "...", "line": "...", "ts": "..." }`
 
 ---
 

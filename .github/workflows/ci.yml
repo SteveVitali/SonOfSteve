@@ -29,7 +29,7 @@ jobs:
       - name: Audit dependencies
         run: npm audit --omit=dev --audit-level=high
 
-      - name: Lint & format (Biome)
+      - name: Lint, format and warning budget (Biome)
         run: npm run check
 
       - name: Typecheck
