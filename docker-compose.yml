@@ -1,6 +1,9 @@
 # MongoDB for local development:
 #   docker compose up -d
 #
+# Optional: the server in a container too (reads .env; the UI is on 127.0.0.1:3000):
+#   docker compose --profile app up -d --build
+#
 # Optional: a worker in a container (see docs/CONFIGURATION.md#workers-in-a-container-or-vm):
 #   docker compose --profile worker up -d --build
 
@@ -11,6 +14,35 @@ services:
       - "127.0.0.1:27017:27017"
     volumes:
       - mongo-data:/data/db
+    restart: unless-stopped
+
+  server:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    env_file:
+      - path: .env
+        required: false
+    # These override .env: the database is the mongo service, data lives in a
+    # volume, and workers run elsewhere (on the host, or the worker profile).
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      SOS_SERVER_HOST: 0.0.0.0
+      SOS_SERVER_PORT: "3000"
+      SOS_WORKER_PROCESSES: "0"
+      SOS_WORKSPACE_ROOT: /data
+      SOS_ROUTING_CONFIG: /data/routing-config.yaml
+      SOS_MODEL_CONFIG: /data/model-config.yaml
+      SOS_REPO_REGISTRY: /config/repo-registry.yaml
+    ports:
+      - "127.0.0.1:${SOS_SERVER_PORT:-3000}:3000"
+    volumes:
+      - server-data:/data
+      - ${SOS_REPO_REGISTRY:-./repo-registry.yaml}:/config/repo-registry.yaml
+    depends_on:
+      - mongo
+    init: true
     restart: unless-stopped
 
   worker:
@@ -52,4 +84,5 @@ services:
 
 volumes:
   mongo-data:
+  server-data:
   workspace:
