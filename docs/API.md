@@ -447,6 +447,8 @@ Creates a job with `source.type = "web_create"`.
 }
 ```
 
+`ci_fix_enabled` defaults to `true`. With `false`, the worker still waits for CI and reports the result, but makes no fix attempts. Jobs from chat always have it on.
+
 **Response (201):** `{ "job": { ... } }`
 
 ### Cancel Job

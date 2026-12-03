@@ -6,7 +6,7 @@ Son of Steve lets chat messages start jobs that run a coding agent on your machi
 
 Use **[private vulnerability reporting](https://github.com/SteveVitali/SonOfSteve/security/advisories/new)** on GitHub. Please don't open a public issue.
 
-Say what's wrong, how to reproduce it, and what an attacker gains. This is a one-person project, so there's no guaranteed response time. Only the latest version gets fixes.
+Say what's wrong, how to reproduce it, what an attacker gains, and a fix if you have one. This is a one-person project, so there's no guaranteed response time. Only the latest version gets fixes.
 
 ## Who is trusted
 
@@ -58,6 +58,8 @@ Telling an LLM that text is untrusted lowers the risk of prompt injection; it do
 
 Jobs, conversations, memory, the GitHub copy and the search indexes are stored in your MongoDB and on local disk. [MEMORY](docs/MEMORY.md#privacy) says what memory keeps and how to erase it. [Which keys you need](docs/CONFIGURATION.md#which-keys-you-need) lists the keys.
 
+Tokens and keys belong in `.env`, or in `model-config.yaml` when set from the Models page. Both are gitignored; never commit them. MCP servers in `repo-registry.yaml` can read them as `${VAR}` in `env`, `url` and `headers`.
+
 ## Checklist for a shared deployment
 
 1. Set `SOS_WEB_TOKEN`, so browsers never hold the worker token.
@@ -65,4 +67,4 @@ Jobs, conversations, memory, the GitHub copy and the search indexes are stored i
 3. Set `SOS_ALLOWED_CHANNELS`, and keep `SOS_ALLOWED_USERS` short.
 4. Give workers a fine-grained GitHub token for the registered repositories only, and protect your default branches.
 5. Don't run workers as root. Prefer a container or VM.
-6. Require a password on MongoDB if it isn't on the same machine.
+6. Require a password on MongoDB if it isn't on the same machine. On Atlas, limit the network access list to your server's addresses.

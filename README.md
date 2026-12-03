@@ -133,6 +133,7 @@ More in [ARCHITECTURE](docs/ARCHITECTURE.md).
   - **Cancel:** the worker stops at its next checkpoint (before the agent, the push, the PR and each CI fix).
   - **Retry:** creates a new job linked by `parent_task_id`.
   - **Promote:** marks a draft PR ready for review.
+- **CI fixes:** on for every job. The web form's "Enable CI fix attempts" box, or `ci_fix_enabled: false` in the API, turns them off for one job; chat can't.
 - **Limits per job:** `SOS_MAX_RUNTIME_MINUTES` (60), `SOS_MAX_CI_FIX_ATTEMPTS` (2) and `SOS_JOB_MAX_ATTEMPTS` (3).
 - **Shared queue:** several workers can share it, on one machine or several.
 - **What the web UI shows:** each job's events, PRs, CI results, Claude cost and live agent output.
@@ -355,6 +356,7 @@ repos:
   2. the PR URL, for PR jobs,
   3. otherwise the `detect.keywords`.
 - **`test_level`** picks `test_fast`, `test_full` or neither.
+- **`ci.provider`:** `github_actions` is the only one. Without it (or with an unknown name), the worker doesn't watch CI and treats it as passed.
 - **`mcp_servers`** gives Claude Code MCP servers, either for one repo or globally ([CONFIGURATION](docs/CONFIGURATION.md)).
 
 The Repos page under the Git tab edits the file.
