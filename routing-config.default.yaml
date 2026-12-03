@@ -318,7 +318,7 @@ actions:
     # KB research when the initial context is insufficient. The routing LLM no
     # longer needs to explicitly choose between chat and kb_search — knowledge
     # questions are handled via chat with auto-deepened context.
-    # See docs/design/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md §6.
+    # See docs/CONTEXT_ASSEMBLY.md, "Step 5: sufficiency and deep escalation".
     description: |
       (Deprecated) Search the knowledge bases to answer a factual question.
       This is now handled automatically by the unified context layer.

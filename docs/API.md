@@ -308,7 +308,9 @@ Server fetches a Discord thread on behalf of the worker (workers don't hold Disc
 POST /api/worker/context
 ```
 
-Assembles unified context from both Knowledge Bases and Memory for injection into LLM prompts. Searches KB and Memory in parallel, normalizes results into a common format, optionally cross-ranks via an LLM listwise reranker with sufficiency assessment, and automatically escalates to deep research when context is insufficient.
+Assembles unified context from both Knowledge Bases and Memory for injection into LLM prompts. Searches KB and Memory in parallel, normalizes results into a common format, cross-ranks them via an LLM listwise reranker with sufficiency assessment when both return results, and escalates to deep research when the reranker finds them insufficient. The bundled worker calls it for coding and plan jobs only when `SOS_JOB_KB_CONTEXT=true`, always with `allowDeep: false`. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md#worker-endpoint).
+
+The route takes `owner` from the body, so the internal token (also the web login token unless `SOS_WEB_TOKEN` is set) can read any owner's memory context. This is by design.
 
 **Body:**
 ```json
@@ -322,10 +324,12 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 ```
 
 - `query` (required) — the user's query text
-- `owner` (required) — owner ID (e.g., Slack user ID) for memory retrieval
-- `scopes` (required) — KB scope filter array
+- `owner` (required) — owner ID (e.g., Slack user ID) for memory retrieval. The job-queue ID (`SOS_OWNER_ID`) is mapped to the primary owner ID; any other ID is used as given
+- `scopes` (required) — KB scope filter array (values aren't validated)
 - `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research. `SOS_CONTEXT_DEEP_ENABLED=false` turns escalation off whatever this says
-- `maxTokens` (optional, default: from config) — shared token budget for the final context string
+- `maxTokens` (optional, default: from config) — shared token budget for the final context string; used only if it is a number
+
+**Errors:** 400 `{ "error": "query is required" }`, `"owner is required"` or `"scopes is required (array)"`; 500 with the error message.
 
 **Response:**
 ```json
@@ -342,8 +346,8 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 }
 ```
 
-- `context` — the assembled context string (KB + Memory items, ranked and serialized within token budget)
-- `profile` — the user profile from the memory system (always-included preamble)
+- `context` — the assembled context string (KB + Memory items, ranked and serialized within token budget), wrapped in a `<retrieved_context>` block marked as data, not instructions; `""` when nothing was found
+- `profile` — the user profile from the memory system, also wrapped as untrusted data, or `""`. The bundled worker discards it
 - `metadata.reranker_called` — whether the LLM reranker was invoked (only runs when both KB and Memory have results)
 - `metadata.deep_escalation` — whether the system auto-escalated to the deep research pipeline due to insufficient context
 
