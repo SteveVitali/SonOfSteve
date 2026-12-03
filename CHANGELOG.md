@@ -17,6 +17,7 @@ A pass over the knowledge layer and the GitHub Hub, after auditing the docs agai
 
 ### Fixed
 
+- **Jobs:** the worker's lint and test run and the self-review pass also run when the agent commits its work itself. They were skipped, so `SOS_REQUIRE_LOCAL_TESTS_BEFORE_PR` didn't apply either ([#150](https://github.com/SteveVitali/SonOfSteve/pull/150)).
 - **Context assembly:** the memory settings in the UI are honoured, and deep escalation is capped ([#70](https://github.com/SteveVitali/SonOfSteve/pull/70)).
 - **Memory:** Reset, Show invalidated, manual reflection and tag search work ([#71](https://github.com/SteveVitali/SonOfSteve/pull/71)).
 - **Research:** model changes apply to the next run without a restart ([#74](https://github.com/SteveVitali/SonOfSteve/pull/74)).
