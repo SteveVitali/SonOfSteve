@@ -58,7 +58,7 @@ Son of Steve has one owner (`SOS_OWNER_ID`, or `SOS_SLACK_JOB_OWNER` / `SOS_DISC
 
 ## Which keys you need
 
-One Anthropic key (or a gateway through `SOS_LLM_BASE_URL`) runs the coding pipeline and chat. The modules below are experimental and stay off until they have an OpenAI-compatible key. The web UI says why a module is off, its API answers 503 with the reason, and the router doesn't offer its actions. Restart the server after adding a key.
+One Anthropic key (or a gateway through `SOS_LLM_BASE_URL`) runs the coding pipeline and chat. The modules below also need an OpenAI-compatible key, and stay off until they have one. The web UI says why a module is off, its API answers 503 with the reason, and the router doesn't offer its actions. Restart the server after adding a key.
 
 | Module | Needs |
 |---|---|

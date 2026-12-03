@@ -232,7 +232,7 @@ export function checkOptional(env: Env = process.env): CheckResult[] {
   else results.push(ok("Slack", slack === 2 ? "configured" : "off"));
   results.push(ok("Discord", env.DISCORD_BOT_TOKEN ? "configured" : "off"));
   for (const [name, c] of Object.entries(getCapabilities(env)))
-    results.push(ok(name, c.enabled ? "on (experimental)" : `off. ${c.reason}`));
+    results.push(ok(name, c.enabled ? "on" : `off. ${c.reason}`));
   return results;
 }
 
