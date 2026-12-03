@@ -5,6 +5,7 @@
 
 import { v4 as uuidv4 } from "uuid";
 import { createLogger } from "../../../shared/logger.js";
+import { getModelForRole } from "../../../shared/modelConfig.js";
 import type { RaptorConfig, RaptorStatus } from "../../../shared/researchTypes.js";
 import { getEmbeddingProvider } from "../embeddings.js";
 import { createResearchLLMClient } from "../research/llmClient.js";
@@ -88,9 +89,11 @@ export async function buildRaptorTree(
 
   try {
     const embeddingProvider = getEmbeddingProvider();
-    const llm = createResearchLLMClient(
-      config.summary_model ? { model: config.summary_model } : undefined,
-    );
+    // A per-build summary_model wins; otherwise the raptorSummarization role
+    // (SOS_RAPTOR_MODEL), which inherits the research model when unset.
+    const llm = createResearchLLMClient({
+      model: config.summary_model || getModelForRole("raptorSummarization"),
+    });
 
     const nodesPerLevel: Record<number, number> = {};
     let currentLevel = 0;

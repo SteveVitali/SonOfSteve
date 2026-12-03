@@ -26,6 +26,7 @@ vi.mock("../embeddings.js", () => ({
 
 const { buildRaptorTree, scheduleRaptorBuild } = await import("./treeBuilder.js");
 const { summarizeCluster } = await import("./summarizer.js");
+const { createResearchLLMClient } = await import("../research/llmClient.js");
 
 let dir: string;
 beforeAll(async () => {
@@ -101,6 +102,21 @@ describe("RAPTOR rebuilds", () => {
       building: false,
       error_message: "rate limited",
     });
+  });
+
+  it("summarizes with the raptorSummarization model unless the build names one", async () => {
+    vi.stubEnv("SOS_RAPTOR_MODEL", "raptor-role-model");
+    try {
+      statuses.clear();
+      await buildRaptorTree("kb-raptor", 12);
+      expect(createResearchLLMClient).toHaveBeenLastCalledWith({ model: "raptor-role-model" });
+
+      statuses.clear();
+      await buildRaptorTree("kb-raptor", 12, { summary_model: "per-build-model" });
+      expect(createResearchLLMClient).toHaveBeenLastCalledWith({ model: "per-build-model" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("debounces automatic rebuilds: a burst of uploads leads to one build", async () => {
