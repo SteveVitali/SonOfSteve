@@ -26,7 +26,7 @@ import { Dot } from "../shared/Dot.js";
 import { HoverRow } from "../shared/HoverRow.js";
 import { Pagination } from "../shared/Pagination.js";
 import { Spinner } from "../shared/Spinner.js";
-import { ScopeToggle } from "./ScopeToggle.js";
+import { ScopeNeedsNotice, ScopeToggle } from "./ScopeToggle.js";
 
 const STATE_OPTIONS = ["open", "merged", "closed", "all"] as const;
 const PAGE_SIZE = 30;
@@ -55,7 +55,9 @@ export function GitHubPrsView() {
   const navigate = useNavigate();
   const { refreshJobs, jobOwner } = useAppData();
 
-  const [scope, setScope] = useState<GitHubScope>("team");
+  // Unset until the user picks one, so the server applies the default scope
+  // saved in Git → Settings and says which it used.
+  const [scope, setScope] = useState<GitHubScope>();
   const [state, setState] = useState<string>("open");
   const [data, setData] = useState<GitHubHubPrsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -155,7 +157,7 @@ export function GitHubPrsView() {
       <div style={{ ...css.filters, justifyContent: "space-between" }}>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <ScopeToggle
-            value={scope}
+            value={scope ?? data?.scope}
             onChange={(s) => {
               setScope(s);
               setOffset(0);
@@ -263,6 +265,8 @@ export function GitHubPrsView() {
       {/* PR Cards */}
       {loading && prs.length === 0 ? (
         <Spinner label="Loading pull requests…" />
+      ) : data?.needs ? (
+        <ScopeNeedsNotice needs={data.needs} />
       ) : prs.length === 0 ? (
         <div style={{ color: "var(--fg2)", padding: 20 }}>No pull requests found.</div>
       ) : (

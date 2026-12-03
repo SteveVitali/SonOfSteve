@@ -57,13 +57,36 @@ interface SyncTask {
 
 export class GitHubSyncService {
   private running = false;
+  /** Set while start() sets up, so concurrent calls share one start and one loop. */
+  private starting: Promise<void> | null = null;
   private loopHandle: ReturnType<typeof setTimeout> | null = null;
   private tasks: SyncTask[] = [];
   private activeTask: { type: string; started_at: Date } | null = null;
   /** The org the tasks and backfill chunks were set up for (lowercase). */
   private org = "";
 
-  async start(): Promise<void> {
+  /** Start the loop if the config allows it. A running or starting service is left alone. */
+  start(): Promise<void> {
+    if (this.running) return Promise.resolve();
+    this.starting ??= this.startLoop().finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  /**
+   * Catch up with saved settings: start the service if it isn't running and
+   * now can (an org set in the UI after a boot without one, or sync switched
+   * back on). Switching sync off needs nothing here: the loop idles while
+   * it's off (see runTask).
+   */
+  async reconcile(): Promise<void> {
+    if (this.running) return;
+    const config = await resolveGitHubConfig();
+    if (config.token && config.syncEnabled) await this.start();
+  }
+
+  private async startLoop(): Promise<void> {
     const config = await resolveGitHubConfig();
 
     if (!config.token) {
@@ -81,7 +104,7 @@ export class GitHubSyncService {
       await writeSyncLog(
         "info",
         "hot_sync",
-        "GitHub sync disabled: no org configured (set SOS_GITHUB_ORG or Settings → GitHub, then restart)",
+        "GitHub sync disabled: no org configured (set SOS_GITHUB_ORG or Settings → GitHub)",
       );
       return;
     }
@@ -102,7 +125,14 @@ export class GitHubSyncService {
     await writeSyncLog("info", "hot_sync", `Sync service starting for org ${config.org}`);
 
     this.running = true;
-    await this.prepareOrg(config);
+    try {
+      await this.prepareOrg(config);
+    } catch (err) {
+      // No loop was scheduled, so the status mustn't say it's running, and a
+      // later reconcile() can try again.
+      this.running = false;
+      throw err;
+    }
 
     // Start the loop
     this.scheduleNext();
@@ -190,20 +220,24 @@ export class GitHubSyncService {
     log.info("GitHub sync service stopped");
   }
 
-  /** Force a specific task to run now (from UI trigger button). */
+  /**
+   * Force a specific task to run now (from UI trigger button). Returns false
+   * when nothing would run it: the service isn't running or sync is off.
+   */
   async triggerTask(
     type: "hot-prs" | "backfill-chunk" | "org-sync" | "contributions",
-  ): Promise<void> {
-    const task = this.tasks.find((t) => t.type === type);
-    if (task) {
-      task.nextRunAt = new Date();
-    }
+  ): Promise<boolean> {
+    if (!this.running || !(await resolveGitHubConfig()).syncEnabled) return false;
     // If it's a backfill trigger, also reset failed chunks
     if (type === "backfill-chunk") {
       await this.resetFailedChunks();
       // The task is dropped when a backfill finishes or gives up.
-      if (this.running) this.ensureBackfillTask(0);
+      this.ensureBackfillTask(0);
+      return true;
     }
+    const task = this.tasks.find((t) => t.type === type);
+    if (task) task.nextRunAt = new Date();
+    return !!task;
   }
 
   /** Get the current sync status for the API. */
@@ -222,7 +256,8 @@ export class GitHubSyncService {
     const config = await resolveGitHubConfig();
     return {
       enabled: config.syncEnabled && !!config.token,
-      running: this.running,
+      // The loop idles while sync is switched off, so it isn't running then.
+      running: this.running && config.syncEnabled,
       active_task: this.activeTask
         ? { type: this.activeTask.type, started_at: this.activeTask.started_at.toISOString() }
         : null,
@@ -271,25 +306,31 @@ export class GitHubSyncService {
   private async runTask(task: SyncTask): Promise<void> {
     if (!this.running) return;
 
-    this.activeTask = { type: task.type, started_at: new Date() };
+    const startedAt = new Date();
+    this.activeTask = { type: task.type, started_at: startedAt };
 
     try {
       const config = await resolveGitHubConfig();
 
+      // Sync can be switched off in Settings while the service runs. Idle
+      // rather than stop, so switching it back on resumes the schedule.
+      if (!config.syncEnabled || !config.org) return;
+
       // The org can be changed in Settings while the service runs. Everything
       // scheduled so far, this task included, belongs to the previous org.
-      if (config.org && config.org.toLowerCase() !== this.org) {
+      if (config.org.toLowerCase() !== this.org) {
         await writeSyncLog("info", "hot_sync", `Org changed to ${config.org}: starting over`);
         await this.prepareOrg(config);
         return;
       }
-      if (!config.org) return;
 
       switch (task.type) {
         case "hot-prs":
           await syncOpenPrs(config.token, config.org, task.lastRunAt);
-          // Persist cursor so it survives reboots
-          await setSyncCursor(config.org.toLowerCase(), new Date());
+          // Persist cursor so it survives reboots. It's the start time: the
+          // next search is `updated:>=cursor` and a sync can take minutes, so
+          // a later stamp would skip PRs updated while this one ran.
+          await setSyncCursor(config.org.toLowerCase(), startedAt);
           break;
 
         case "org-sync":
@@ -305,7 +346,7 @@ export class GitHubSyncService {
           break;
       }
 
-      task.lastRunAt = new Date();
+      task.lastRunAt = startedAt;
 
       // Persist task timestamp so it survives reboots
       try {

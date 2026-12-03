@@ -1436,13 +1436,16 @@ Returns all RAPTOR tree nodes (level > 0) for visualization. Leaf-level (level 0
 GET /api/web/github/prs?scope=team&repo=my-app&author=alice&status=open&sort=updated&order=desc&limit=50&offset=0
 ```
 
-Returns PRs from the MongoDB cache (populated by the GitHub sync engine). Supports filtering by scope (`me`, `team`, `org`), repo, author, and status.
+Returns PRs from the MongoDB cache (populated by the GitHub sync engine). Supports filtering by scope (`me`, `team`, `org`; default from settings), repo, author, and status.
+
+`me` uses the saved username, or the login of the token's owner if none is saved. If `me` has no username, or `team` has no team, the response has no PRs and `needs` is `"username"` or `"team"`.
 
 **Response:**
 ```json
 {
   "prs": [{ "number": 42, "title": "Fix auth", "repo": "my-app", "author": "alice", "state": "open", "linked_job_task_id": "abc123", ... }],
   "total": 150,
+  "scope": "team",
   "data_source": "cache",
   "backfill_progress": { "completed": 10, "total": 14, "percentage": 71 }
 }
@@ -1458,7 +1461,7 @@ Returns pre-aggregated contribution data (PRs merged, reviews, comments) from th
 
 **Query params:**
 - `scope` — `me`, `team`, `org` (default from settings)
-- `range` — `7d`, `30d`, `90d`, `365d` (default: `30d`)
+- `range` — `7d`, `30d`, `90d`, `365d` (default from settings, else `30d`)
 - `login` — filter to a specific GitHub user
 - `start` / `end` — explicit date range (overrides `range`)
 - `group_by` — `day`, `week`, `month` (default: `week`)
@@ -1469,9 +1472,13 @@ Returns pre-aggregated contribution data (PRs merged, reviews, comments) from th
   "summary": { "prs_opened": 15, "prs_merged": 12, "prs_closed": 1, "reviews_submitted": 24, "review_comments": 47, "commits": 30, "additions": 5000, "deletions": 2000, "repos_touched": ["my-app", "my-lib"] },
   "data_points": [{ "period": "2025-09", "prs_merged": 2, "reviews_submitted": 3, "commits": 5, "additions": 800, "deletions": 200 }],
   "leaderboard": [{ "login": "alice", "avatar_url": "...", "name": "Alice", "prs_merged": 5, "reviews_submitted": 10, "additions": 2000, "deletions": 500, "repos_touched": ["my-app"] }],
-  "data_source": "cache"
+  "data_source": "cache",
+  "scope": "team",
+  "range": "30d"
 }
 ```
+
+`scope` and `range` are the ones applied. Scopes that can't be applied set `needs`, as for PRs, and return empty results.
 
 ### List Teams
 
@@ -1567,6 +1574,8 @@ Manually triggers a specific sync task to run immediately.
 
 **Response (200):** `{ "ok": true }`
 
+**Response (409):** sync isn't running (no token, no org, or background sync switched off), so nothing would run the task.
+
 ### Get GitHub Settings
 
 ```
@@ -1584,7 +1593,6 @@ Returns the current GitHub Hub settings (merged from DB + env + defaults), inclu
     "username": "octocat",
     "history_days": 365,
     "default_scope": "team",
-    "pinned_repos": ["my-app"],
     "contribution_range": "30d",
     "sync_enabled": true,
     "hot_interval_seconds": 900,
@@ -1605,7 +1613,7 @@ Returns the current GitHub Hub settings (merged from DB + env + defaults), inclu
 POST /api/web/github/settings
 ```
 
-Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes take effect immediately.
+Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes take effect immediately, and starts sync if it wasn't running and now can (for example, an org was just set).
 
 **Body:**
 ```json
@@ -1615,7 +1623,6 @@ Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes ta
   "sync_enabled": true,
   "history_days": 365,
   "default_scope": "team",
-  "pinned_repos": ["my-app"],
   "contribution_range": "30d"
 }
 ```

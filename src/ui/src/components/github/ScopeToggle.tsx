@@ -2,10 +2,12 @@
  * ScopeToggle — Me / Team / Org scope selector.
  */
 
-import type { GitHubScope } from "../../api.js";
+import type { GitHubScope, GitHubScopeNeeds } from "../../api.js";
+import { css } from "../../styles/theme.js";
 
 interface ScopeToggleProps {
-  value: GitHubScope;
+  /** Unset until the server says which scope it applied. */
+  value?: GitHubScope;
   onChange: (scope: GitHubScope) => void;
 }
 
@@ -44,6 +46,22 @@ export function ScopeToggle({ value, onChange }: ScopeToggleProps) {
           {s.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Shown instead of results when the chosen scope can't be applied yet. */
+export function ScopeNeedsNotice({ needs }: { needs: GitHubScopeNeeds }) {
+  return (
+    <div style={{ color: "var(--fg2)", padding: 20 }}>
+      {needs === "username"
+        ? "Your GitHub username isn't set and couldn't be detected from the token."
+        : "No team is chosen."}{" "}
+      Set it in{" "}
+      <a href="#settings" style={css.link}>
+        Git → Settings
+      </a>
+      .
     </div>
   );
 }
