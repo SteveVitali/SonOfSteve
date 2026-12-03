@@ -218,7 +218,7 @@ This means there is **no single point of failure** for job execution — as long
    c. Inserts job doc with status=QUEUED (idempotent by event_id)
    d. Posts "Queued ✅ task_id=..." to Slack thread
 4. Worker (polling):
-   a. GET /api/worker/jobs/poll?requested_by=U... → returns QUEUED jobs
+   a. GET /api/worker/jobs/poll?requested_by=<owner> → returns QUEUED jobs
    b. POST /api/worker/jobs/:task_id/claim → atomic claim with lease
    c. Server posts "Claimed 🔧" to Slack thread
 5. Worker (executing):
@@ -413,6 +413,10 @@ son-of-steve/
 │   │   ├── time.ts            # Date helpers (nowDate, addSeconds, isExpired)
 │   │   ├── slug.ts            # Text slugification for branch names
 │   │   ├── slackMarkdown.ts   # Slack mrkdwn → plain text conversion
+│   │   ├── owner.ts           # The job queue's ID, platform owners, and who asked for a job
+│   │   ├── capabilities.ts    # Which optional modules have the keys they need
+│   │   ├── redact.ts          # Secret redaction for logs and posted text
+│   │   ├── untrusted.ts       # Marks retrieved text as data before it reaches a prompt
 │   │   └── logger.ts          # Structured JSON logger with secret redaction
 │   │
 │   ├── server/                # sos-server process
@@ -420,6 +424,7 @@ son-of-steve/
 │   │   ├── config.ts          # Environment variable parsing
 │   │   ├── mongo.ts           # MongoDB connection + index creation
 │   │   ├── auth/
+│   │   │   ├── chatAccess.ts      # Who may do what from Slack and Discord
 │   │   │   └── internalAuth.ts    # Bearer token + optional Basic Auth middleware
 │   │   ├── jobs/
 │   │   │   ├── jobModel.ts        # Zod validation schemas for API inputs
@@ -433,6 +438,7 @@ son-of-steve/
 │   │   │   ├── chatRoutes.ts          # /api/web/chats/* CRUD + message send
 │   │   │   ├── conversationRepo.ts    # MongoDB CRUD for conversations
 │   │   │   ├── conversationNotifier.ts # Push job status updates into linked chats
+│   │   │   ├── imageStore.ts          # Generated images in MongoDB
 │   │   │   └── titleGen.ts            # LLM-based conversation title generation
 │   │   ├── context/             # Unified context assembly layer (KB + Memory → LLM prompt)
 │   │   │   ├── index.ts              # Barrel export
@@ -448,6 +454,7 @@ son-of-steve/
 │   │   │   ├── routingTypes.ts     # TypeScript interfaces for YAML config schema (14 execution types)
 │   │   │   ├── defaultConfig.ts    # Reads routing-config.default.yaml
 │   │   │   ├── executors.ts        # Action execution dispatch (14 handlers, one per execution type)
+│   │   │   ├── availability.ts     # Hides actions whose module is off
 │   │   │   ├── toolBuilder.ts      # Build LLM tool definitions + prompt sections from YAML actions
 │   │   │   ├── template.ts         # Mustache-style template rendering for replies
 │   │   │   ├── researchExecutor.ts # Bridge between routing and the research pipeline (kb_search action)
@@ -487,6 +494,7 @@ son-of-steve/
 │   │   │   ├── commandExecutor.ts # Execute routed actions (shared by Slack + Discord)
 │   │   │   ├── slackClient.ts     # SlackPoster: Slack Web API posting + thread fetching
 │   │   │   ├── userResolver.ts    # Resolve Slack user IDs to display names
+│   │   │   ├── threadWindow.ts    # Which part of a thread the router sees
 │   │   │   └── formatting.ts      # Status message templates (shared by Slack + Discord)
 │   │   ├── discord/
 │   │   │   ├── gatewayBot.ts      # Discord.js gateway bot (messageCreate listener)
@@ -497,6 +505,8 @@ son-of-steve/
 │   │   │   ├── vectorStore.ts     # LanceDB wrapper (init, create/add/search/delete tables, RAPTOR node listing)
 │   │   │   ├── ftsStore.ts        # SQLite FTS5 wrapper (per-KB keyword index, BM25 search, schema migration)
 │   │   │   ├── hybridSearch.ts    # Hybrid retrieval: vector + FTS5 keyword search merged via RRF
+│   │   │   ├── limits.ts          # Upload and extraction limits
+│   │   │   ├── uploadMiddleware.ts # Streams uploads to disk
 │   │   │   ├── chunker.ts         # Markdown-aware text chunking (headings → paragraphs → sentences)
 │   │   │   ├── embeddings.ts      # OpenAI/LiteLLM embedding provider with batching
 │   │   │   ├── ingestion.ts       # File ingestion pipeline (text, PDF, archives)
@@ -537,6 +547,8 @@ son-of-steve/
 │   │   │   ├── memoryFtsStore.ts     # SQLite FTS5 wrapper for memory keyword search
 │   │   │   ├── memorySearch.ts       # Hybrid search (vector + keyword + RRF + composite scoring)
 │   │   │   ├── contextBuilder.ts     # Build {MEMORY_CONTEXT} and {USER_CONTEXT} for prompt injection
+│   │   │   ├── memoryConfigStore.ts  # Settings saved from the web UI
+│   │   │   ├── memoryOwner.ts        # Whose memory a request or job uses
 │   │   │   ├── memoryRoutes.ts       # Express routes for /api/web/memory/* (UI integration)
 │   │   │   ├── memoryUtils.ts        # Shared utilities (distance conversion, LLM client, embedding text builder)
 │   │   │   ├── prompts.ts            # LLM prompt templates for extraction, curation, reflection, evolution
@@ -548,6 +560,8 @@ son-of-steve/
 │   │   │       └── memoryEvolver.ts      # Pipeline E: A-MEM-style memory linking + evolution (0-1 LLM calls)
 │   │   └── api/
 │   │       ├── router.ts        # Mount worker + web + chat + KB + GitHub routes with auth
+│   │       ├── health.ts        # Health check
+│   │       ├── requireCapability.ts # 503 when a module is off
 │   │       ├── workerRoutes.ts  # /api/worker/* (jobs + registration)
 │   │       ├── webRoutes.ts     # /api/web/* (jobs, PRs, workers, registry, routing, models, worktrees, images)
 │   │       └── githubRoutes.ts  # /api/web/github/* (PRs, contributions, teams, sync, settings)
@@ -571,6 +585,9 @@ son-of-steve/
 │   │       ├── repoResolver.ts        # Hint/keyword-based repo resolution
 │   │       ├── workspace.ts           # Git clone management (ensureClone)
 │   │       ├── worktreePool.ts        # Reusable worktree slot pool (singleton)
+│   │       ├── agentSandbox.ts        # What the agent, and repo checks, may see and do
+│   │       ├── safeExec.ts            # Runs commands without a shell; validates refs and logins
+│   │       ├── repoLock.ts            # One Git operation per clone at a time
 │   │       ├── claude.ts              # Claude Code CLI + stream-json output + WS tee + KB context
 │   │       ├── ghComments.ts          # GitHub PR thread fetching + replying
 │   │       ├── git.ts                 # Git operations (commit, push, diff)
@@ -579,6 +596,9 @@ son-of-steve/
 │   │       └── ci/
 │   │           ├── ciProvider.ts       # CI provider interface
 │   │           ├── githubActions.ts    # GitHub Actions check polling
+│   │
+│   ├── doctor/                # npm run doctor: setup checks
+│   ├── evals/                 # npm run eval:routing (and eval:retrieval)
 │   │
 │   └── ui/                    # React + Vite SPA
 │       ├── vite.config.ts

@@ -78,7 +78,7 @@ Bidirectional WebSocket connection. Workers send JSON log lines; server can send
 ### Poll for Jobs
 
 ```
-GET /api/worker/jobs/poll?requested_by=U...&limit=10
+GET /api/worker/jobs/poll?requested_by=owner&limit=10
 ```
 
 Returns jobs eligible for claiming: `QUEUED` jobs or `RUNNING`/`FIXING_CI` jobs with expired leases.
@@ -394,7 +394,7 @@ Searches enabled knowledge bases by scope. Used by workers to fetch KB context b
 ### List Jobs
 
 ```
-GET /api/web/jobs?status=RUNNING&requested_by=U...&q=auth&limit=50&offset=0&sort_by=created_at&sort_order=desc
+GET /api/web/jobs?status=RUNNING&requested_by=owner&q=auth&limit=50&offset=0&sort_by=created_at&sort_order=desc
 ```
 
 All query params are optional. `DELETED` jobs are excluded by default unless `status=DELETED` is explicitly requested.
@@ -571,15 +571,35 @@ Returns distinct `requested_by` values from non-deleted jobs (for filter dropdow
 
 **Response:** `{ "users": ["U1234", "U5678"] }`
 
+### Get Capabilities
+
+```
+GET /api/web/capabilities
+```
+
+Which optional modules have the keys they need. A module that's off has a `reason`, and its other endpoints answer 503.
+
+**Response:**
+```json
+{
+  "capabilities": {
+    "knowledge": { "enabled": false, "reason": "Knowledge bases need an embedding key: ..." },
+    "research": { "enabled": false, "reason": "..." },
+    "memory": { "enabled": false, "reason": "..." },
+    "images": { "enabled": true }
+  }
+}
+```
+
 ### Get Identity
 
 ```
 GET /api/web/identity
 ```
 
-Returns the canonical job owner ID from server config (used by the UI to pre-fill the `requested_by` field).
+Returns the ID every job is queued under (`SOS_OWNER_ID`, default `owner`).
 
-**Response:** `{ "jobOwner": "octocat" }`
+**Response:** `{ "jobOwner": "owner" }`
 
 ### Resolve Slack User
 
