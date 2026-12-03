@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CICheckResult, CIProvider } from "./ci/ciProvider.js";
-import { GitHubActionsProvider } from "./ci/githubActions.js";
+import { actionsJobId, cleanLog, GitHubActionsProvider } from "./ci/githubActions.js";
 import { createCIProvider } from "./ci/index.js";
 import { type FakeCli, installFakeCli } from "./fakeCli.testutil.js";
 import { ciWarning, waitForCI } from "./runJob.js";
@@ -109,6 +109,72 @@ describe("GitHub Actions provider (fake gh)", () => {
     } finally {
       process.env.PATH = oldPath;
     }
+  });
+});
+
+describe("CI failure details for a fix run", () => {
+  let fake: FakeCli;
+  afterEach(() => {
+    fake.restore();
+    vi.unstubAllEnvs();
+  });
+
+  const checks = JSON.stringify([
+    {
+      name: "test",
+      bucket: "fail",
+      state: "FAILURE",
+      link: "https://github.com/o/r/actions/runs/11/job/22",
+    },
+    {
+      name: "lint",
+      bucket: "pass",
+      state: "SUCCESS",
+      link: "https://github.com/o/r/actions/runs/11/job/33",
+    },
+    { name: "external", bucket: "fail", state: "FAILURE", link: "https://ci.example.com/build/9" },
+  ]);
+  const log = [
+    "test\tRun npm test\t2026-12-02T10:00:00.1234567Z \u001b[31mFAIL\u001b[0m src/a.test.ts",
+    "test\tRun npm test\t2026-12-02T10:00:00.2Z   expected 2, got 3",
+    "test\tRun npm test\t2026-12-02T10:00:00.3Z token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+    "test\tRun npm test\t2026-12-02T10:00:00.4Z db=mongodb://u:hunter22@db.example",
+  ].join("\n");
+
+  it("adds the end of each failed Actions job's log, cleaned and without secrets", async () => {
+    vi.stubEnv("SOS_INTERNAL_API_TOKEN", "hunter22-internal-token");
+    fake = installFakeCli({
+      gh: {
+        "pr checks": checks,
+        "run view --job 22 --log-failed": `${log}\nleak hunter22-internal-token`,
+      },
+    });
+    const summary = await new GitHubActionsProvider().getFailureSummary(fake.dir, "b");
+    expect(summary).toContain("- test: fail");
+    expect(summary).toContain('Log of "test" (end):\nFAIL src/a.test.ts\n  expected 2, got 3');
+    expect(summary).not.toMatch(/ghp_|hunter22|\u001b|2026-12-02T/);
+    // Only failed Actions jobs: not passing checks, not other CI systems.
+    const viewed = fake
+      .calls()
+      .filter((c) => c.argv[1] === "run")
+      .map((c) => c.argv[4]);
+    expect(viewed).toEqual(["22"]);
+  });
+
+  it("still lists the failed checks when a log can't be read", async () => {
+    fake = installFakeCli({ gh: { "pr checks": checks } });
+    const summary = await new GitHubActionsProvider().getFailureSummary(fake.dir, "b");
+    expect(summary).toContain("- test: fail");
+    expect(summary).not.toContain("Log of");
+  });
+
+  it("keeps the end of a long log", () => {
+    const long = Array.from({ length: 2000 }, (_, i) => `x\ty\tline ${i}`).join("\n");
+    const out = cleanLog(long, 100);
+    expect(out.startsWith("…")).toBe(true);
+    expect(out.endsWith("line 1999")).toBe(true);
+    expect(actionsJobId("https://github.com/o/r/actions/runs/1/job/2")).toBe("2");
+    expect(actionsJobId("https://ci.example.com/x")).toBeNull();
   });
 });
 
