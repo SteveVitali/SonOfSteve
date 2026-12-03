@@ -150,7 +150,7 @@ The active model registry is exposed via `GET /api/web/models` and logged at ser
 
 ## Unified Context Layer
 
-The unified context assembly layer (`src/server/context/`) searches both Knowledge Bases and Memory in parallel, cross-ranks results via an LLM reranker, evaluates context sufficiency, and automatically escalates to deep research when needed. The assembled context is injected into the system prompt via the `{CONTEXT}` placeholder.
+The unified context assembly layer (`src/server/context/`) searches both Knowledge Bases and Memory in parallel. When both return results, an LLM reranker cross-ranks them and judges whether they suffice; if they don't, it runs one `deep` research pass. With results from only one source, or without a reranker key, items are sorted by their raw search scores and nothing escalates. The assembled context is injected into the system prompt via the `{CONTEXT}` placeholder. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -159,10 +159,12 @@ The unified context assembly layer (`src/server/context/`) searches both Knowled
 | `SOS_CONTEXT_MAX_TOKENS` | `3500` | Shared token budget for the final context string injected into the system prompt |
 | `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` | `5` | Maximum number of candidate items to feed to the reranker from each source (KB, Memory) |
 | `SOS_CONTEXT_MAX_CONTENT_CHARS_RERANKER` | `800` | Maximum character length per candidate in the reranker prompt (content is truncated beyond this) |
-| `SOS_CONTEXT_LLM_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the context reranker LLM |
+| `SOS_CONTEXT_LLM_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the context reranker LLM. `SOS_RESEARCH_LLM_API_KEY` is not used here |
 | `SOS_CONTEXT_LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL for the context reranker LLM API |
 
-Retrieved knowledge-base and memory text is always wrapped in a `<retrieved_context>` block labeled as data, not instructions, before it reaches an LLM.
+The two switches are on only for the exact value `true`. `SOS_CONTEXT_DEEP_ENABLED=false` turns escalation off for every caller, including `POST /api/worker/context` requests that send `allowDeep: true`.
+
+Retrieved knowledge-base and memory text, the reranker's candidates and the user profile are always wrapped in a `<retrieved_context>` block labeled as data, not instructions, before they reach an LLM.
 
 | Variable | Default | Description |
 |---|---|---|

@@ -67,7 +67,7 @@ The server is the **single source of truth** for job state. It:
 12. **Can spawn and kill worker processes** via `child_process` (detached process groups for reliable cleanup)
 13. **Serves the React SPA** as static files (production build)
 14. **Runs the persistent memory system** — an interaction-agnostic learning system that records episodes from all interaction paths (Slack, Discord, web chat), extracts facts via LLM (Mem0-style ADD/UPDATE/DELETE/NOOP curation), collects implicit feedback signals (gratitude, correction, rephrase, job outcomes), runs periodic reflection to consolidate episodes into higher-level insights and user profiles, and self-organizes memories via A-MEM-inspired link evolution. Retrieved memories are injected into the system prompt as `{MEMORY_CONTEXT}` and `{USER_CONTEXT}` alongside existing KB context, using hybrid search (LanceDB vector + SQLite FTS5 keyword + RRF) with composite scoring (similarity + recency + importance + access frequency). Five async pipelines (Episode Recording, Fact Extraction, Signal Collection, Reflection & Consolidation, Memory Evolution) run post-hoc so memory writing never blocks the interaction hot path. See [design/MEMORY_SYSTEM_DESIGN.md](design/MEMORY_SYSTEM_DESIGN.md) for the full design.
-15. **Unified context assembly** (`src/server/context/`) — searches both Knowledge Bases and Memory in parallel, normalizes results into a common `ContextItem` format, optionally cross-ranks via an LLM listwise reranker, assesses context sufficiency, and automatically escalates to deep research when context is insufficient. The assembled context is serialized within a shared token budget and injected into the system prompt via the `{CONTEXT}` placeholder (with fallback to legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` placeholders). A worker-facing HTTP endpoint (`POST /api/worker/context`) exposes the same assembly pipeline to workers. See [design/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md](design/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md) for the full design.
+15. **Unified context assembly** (`src/server/context/`) — searches both Knowledge Bases and Memory in parallel, normalizes results into a common `ContextItem` format, and, when both sources return results, cross-ranks them with an LLM listwise reranker that also judges whether they suffice. If they don't, it runs one `deep` research pass on the reranker's follow-up queries (unless `SOS_CONTEXT_DEEP_ENABLED=false`). The ranked items are packed into a shared token budget, wrapped as untrusted data, and injected into the routing prompt via `{CONTEXT}`, with the user profile in `{USER_CONTEXT}`; templates without `{CONTEXT}` get the legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` path. Trusted senders only. Workers call it through `POST /api/worker/context` for coding and plan jobs when `SOS_JOB_KB_CONTEXT=true`, without deep escalation. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md).
 
 The server **holds all Slack and Discord credentials**. Workers never touch Slack or Discord directly.
 
@@ -224,7 +224,7 @@ This means there is **no single point of failure** for job execution — as long
 5. Worker (executing):
    a. Loads repo-registry.yaml, resolves repo by hint or keywords
    b. Ensures clone exists, acquires worktree slot from pool, checks out fresh branch
-   c. Optionally fetches Slack thread context via server API
+   c. Optionally fetches Slack thread context via server API, and knowledge context from `POST /api/worker/context` when `SOS_JOB_KB_CONTEXT=true`
    d. Writes attachments to .sonofsteve/attachments/ in worktree
    e. Writes prompt, runs Claude Code CLI
    f. Runs lint/tests per registry config
@@ -311,7 +311,7 @@ actions:
 custom_actions: {}  # user-defined actions (same schema as actions)
 ```
 
-The system prompt supports six placeholders: `{ACTIONS}` (replaced with the auto-generated action list), `{JOBS_CONTEXT}` (replaced with recent jobs for status awareness), `{CONTEXT}` (replaced with unified KB + Memory context from the context assembler — preferred), `{KB_CONTEXT}` (replaced with knowledge base context from semantic search — legacy), `{MEMORY_CONTEXT}` (replaced with relevant learned memories — legacy), and `{USER_CONTEXT}` (replaced with the synthesized user profile from the memory system). If `{CONTEXT}` is present, the unified context assembly layer is used; otherwise the legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` path is used as fallback.
+The system prompt supports six placeholders: `{ACTIONS}` (replaced with the auto-generated action list), `{JOBS_CONTEXT}` (replaced with recent jobs for status awareness), `{CONTEXT}` (replaced with unified KB + Memory context from the context assembler — used by the shipped template), `{KB_CONTEXT}` (replaced with knowledge base context from hybrid search or the research pipeline — legacy), `{MEMORY_CONTEXT}` (replaced with relevant learned memories — legacy), and `{USER_CONTEXT}` (replaced with the synthesized user profile from the memory system, wrapped as untrusted data). For trusted senders the context assembler always runs; its result fills `{CONTEXT}` if the template has it, and otherwise (or if assembly fails) the legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` path runs instead. For untrusted senders all four context placeholders are left empty. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md#prompt-placeholders).
 
 ### Execution Types
 
@@ -365,7 +365,7 @@ QUEUED ──► PLANNING ──► PENDING_CONFIRMATION ──► QUEUED ──
 1. The LLM routes a complex task to `plan_job` instead of `create_job`
 2. A job is created with `needs_plan: true` and status `QUEUED`
 3. A worker claims it, detects `needs_plan`, and runs `runPlanJob()` instead of `runJob()`
-4. `runPlanJob()` resolves the repo, acquires a worktree, and runs Claude Code CLI in **read-only mode** (`--allowedTools` restricts to read operations only — no file modifications)
+4. `runPlanJob()` resolves the repo, acquires a worktree, fetches Slack thread context and (only when `SOS_JOB_KB_CONTEXT=true`) knowledge context, and runs Claude Code CLI in **read-only mode** (`--allowedTools` restricts to read operations only — no file modifications)
 5. Claude analyzes the codebase and produces a numbered implementation plan
 6. The worker submits the plan via `api.submitPlan()` → job moves to `PENDING_CONFIRMATION`
 7. The plan is posted to the Slack thread / web chat with a prompt to confirm
