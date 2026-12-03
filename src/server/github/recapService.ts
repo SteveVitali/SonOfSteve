@@ -9,6 +9,7 @@
 import type { GitHubPrDoc } from "../../shared/githubTypes.js";
 import { createLogger } from "../../shared/logger.js";
 import { getModelForRole } from "../../shared/modelConfig.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import { resolveGitHubConfig } from "../githubSync/githubConfig.js";
 import { getOrgMembersCollection, getPrsCollection } from "../githubSync/githubRepo.js";
 import type { LLMProvider } from "../llm/llmProvider.js";
@@ -114,6 +115,10 @@ export async function fetchTeamRecapData(
 
 // --- Prompt Builders ---
 
+// PR titles and descriptions are written by whoever opened the PR, so the
+// lists go into the prompt as data, never as instructions (AGENTS.md rule 6).
+const PR_TEXT_SOURCE = "GitHub pull requests (titles and descriptions written by their authors)";
+
 function prToPromptLine(pr: GitHubPrDoc, bodyMaxChars: number): string {
   const desc = pr.body ? `\n  Description: ${pr.body.slice(0, bodyMaxChars)}` : "";
   return `- ${pr.repo}#${pr.number}: ${pr.title} (+${pr.additions || 0}/-${pr.deletions || 0})${desc}`;
@@ -126,13 +131,15 @@ export function buildMyRecapPrompt(data: RecapData, timeRange?: string): string 
     .map((pr) => `- ${pr.repo}#${pr.number}: ${pr.title} (by ${pr.author})`)
     .join("\n");
 
-  return `Generate a concise recap of this developer's work over the past ${range}.
-
-## PRs Merged (${data.mergedPrs.length})
+  const prSections = `## PRs Merged (${data.mergedPrs.length})
 ${prLines || "(none)"}
 
 ## PRs Reviewed (${data.reviewedPrs.length})
-${reviewLines || "(none)"}
+${reviewLines || "(none)"}`;
+
+  return `Generate a concise recap of this developer's work over the past ${range}.
+
+${wrapUntrustedContext(prSections, PR_TEXT_SOURCE)}
 
 ## Stats
 - Repos: ${data.reposTouched.join(", ") || "(none)"}
@@ -155,7 +162,7 @@ export function buildTeamRecapPrompt(data: TeamRecapData, timeRange?: string): s
 ## Team Activity (${data.totalPrsMerged} PRs merged, ${data.reposActive.length} repos)
 Lines: +${data.totalAdditions} / -${data.totalDeletions}
 
-${memberSections}
+${wrapUntrustedContext(memberSections, PR_TEXT_SOURCE)}
 
 Write a team summary suitable for Slack. Highlight key themes, notable contributions, and cross-team patterns. Be concise.`;
 }
