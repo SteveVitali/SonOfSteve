@@ -55,7 +55,9 @@ interface SearchIssueItem {
  *   If the result exceeds the 1000-result cap, falls back to full sweep.
  *
  * - **Full sweep** (first-ever run, no cursor): fetches all currently-open
- *   PRs with adaptive bisection to work around the 1000-result cap.
+ *   PRs with adaptive bisection to work around the 1000-result cap. Stored
+ *   PRs still marked open that the sweep didn't return are queued for a
+ *   state refresh.
  */
 export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date): Promise<number> {
   const startTime = Date.now();
@@ -65,6 +67,7 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
 
   try {
     let prs: GitHubPrDoc[];
+    let fullSweep = !incremental;
 
     if (incremental) {
       // Incremental: only PRs updated since last run (no state filter)
@@ -76,6 +79,7 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
         // Large gap or very active org — fall back to full sweep this cycle
         log.warn("Incremental hot sync hit 1000-result cap, falling back to full sweep");
         prs = await fullOpenPrSweep(token, org, budget);
+        fullSweep = true;
       } else {
         prs = result.prs;
       }
@@ -89,10 +93,14 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
       await upsertPrsBatch(prs, { preserveDetailFields: true });
     }
 
+    const orgLower = org.toLowerCase();
+    if (fullSweep) {
+      await queueOpenPrsMissingFromSweep(orgLower, prs);
+    }
+
     // Enrich PRs whose detail is missing or out of date (see
     // needsDetailRefresh), open ones first. Closed ones without detail are
     // left over when the budget ran out earlier.
-    const orgLower = org.toLowerCase();
     const toEnrich = await getPrsCollection()
       .find({ org: orgLower, ...DETAIL_REFRESH_FILTER } as any)
       .sort({ state: -1, updated_at: -1 }) // "open" sorts last alphabetically
@@ -139,6 +147,35 @@ async function fullOpenPrSweep(
     return searchOpenPrsSubdivided(token, org, budget, result.prs);
   }
   return result.prs;
+}
+
+/**
+ * A full sweep returns only PRs that are open now. When it replaces a capped
+ * incremental search, PRs merged or closed during the gap are in neither, and
+ * no later search returns them unless they change again, so they would stay
+ * "open" here. Clearing detail_synced_at on stored open PRs the sweep missed
+ * puts them in the enrichment queue, whose pulls.get call records their
+ * current state. The queue's 200-PR cap and budget checks spread a large
+ * backlog over later runs, and the cleared field keeps it queued until then.
+ */
+async function queueOpenPrsMissingFromSweep(orgLower: string, swept: GitHubPrDoc[]): Promise<void> {
+  const sweptIds = new Set(swept.map((pr) => pr._id));
+  const storedOpen = await getPrsCollection()
+    .find({ org: orgLower, state: "open" }, { projection: { _id: 1 } })
+    .toArray();
+  const missing = storedOpen.map((pr) => pr._id).filter((id) => !sweptIds.has(id));
+  if (missing.length === 0) return;
+
+  await getPrsCollection().updateMany(
+    { _id: { $in: missing } },
+    { $unset: { detail_synced_at: "" } },
+  );
+  await writeSyncLog(
+    "info",
+    "hot_sync",
+    `${missing.length} stored open PRs not in the open-PR sweep: queued to refresh their state`,
+    { items_fetched: missing.length },
+  );
 }
 
 // --- Chunk Backfill ---
@@ -712,6 +749,17 @@ async function enrichPrDetails(
       updateBudgetFromResponse(detail as any, budget);
       budget.consumeRest(1);
 
+      // The detail is fresher than the search result, and it is the only
+      // source of state for PRs queued by queueOpenPrsMissingFromSweep.
+      pr.state = detail.data.merged_at
+        ? "merged"
+        : detail.data.state === "closed"
+          ? "closed"
+          : "open";
+      pr.merged_at = detail.data.merged_at ? new Date(detail.data.merged_at) : undefined;
+      pr.closed_at = detail.data.closed_at ? new Date(detail.data.closed_at) : undefined;
+      if (detail.data.updated_at) pr.updated_at = new Date(detail.data.updated_at);
+
       pr.additions = detail.data.additions;
       pr.deletions = detail.data.deletions;
       pr.changed_files = detail.data.changed_files;
@@ -775,6 +823,13 @@ async function enrichPrDetails(
         pr: pr._id,
         error: (err as Error).message,
       });
+      // A PR that is gone (repo deleted, or no longer visible to the token)
+      // would otherwise be fetched again on every run.
+      if ((err as { status?: number }).status === 404) {
+        await getPrsCollection()
+          .updateOne({ _id: pr._id }, { $set: { detail_synced_at: new Date() } })
+          .catch(() => undefined);
+      }
     }
   }
 

@@ -82,7 +82,8 @@ beforeEach(async () => {
   gh.pullsGet.mockImplementation(
     async (args: { owner: string; repo: string; pull_number: number }) => {
       const pr = gh.prs.get(`${args.owner}/${args.repo}#${args.pull_number}`);
-      if (!pr) throw new Error("Not Found");
+      // Octokit's RequestError carries the HTTP status
+      if (!pr) throw Object.assign(new Error("Not Found"), { status: 404 });
       return { headers: {}, data: toDetail(pr) };
     },
   );
@@ -279,5 +280,77 @@ describe("syncChunk search cap", () => {
     const chunk = await getSyncChunk(`prs:${ORG}:2024-01-01..2024-01-29`);
     expect(chunk?.status).toBe("partial");
     expect(chunk?.error).toContain("2024-01-10 (created)");
+  });
+});
+
+describe("syncOpenPrs after a capped incremental search", () => {
+  const openPr = (number: number): FakePr => ({
+    repo: `${ORG}/app`,
+    number,
+    state: "open",
+    created_at: at(0).toISOString(),
+    updated_at: at(0).toISOString(),
+  });
+
+  /** Incremental search over the cap; the open sweep returns `open`. */
+  function capIncrementalSearch(open: FakePr[]) {
+    gh.search.mockImplementation(async ({ q }: { q: string }) => {
+      if (q.includes("updated:>=")) return searchResponse([openPr(99)], 1500);
+      if (q.endsWith("is:open")) return searchResponse(open);
+      return searchResponse([]);
+    });
+  }
+
+  it("refreshes stored open PRs the open-PR sweep didn't return", async () => {
+    await getPrsCollection().insertMany([
+      storedPr(1, { detail_synced_at: at(1) }),
+      storedPr(2, { detail_synced_at: at(1) }),
+    ]);
+    gh.prs.set(`${ORG}/app#1`, openPr(1));
+    // Merged during the gap, so the open sweep no longer returns it.
+    gh.prs.set(`${ORG}/app#2`, {
+      ...openPr(2),
+      state: "closed",
+      updated_at: at(5).toISOString(),
+      merged_at: at(5).toISOString(),
+      closed_at: at(5).toISOString(),
+    });
+    capIncrementalSearch([openPr(1)]);
+
+    await syncOpenPrs("token", ORG, at(1));
+
+    expect(fetchedNumbers()).toEqual([2]);
+    const pr2 = await getPrsCollection().findOne({ _id: `${ORG}/app#2` });
+    expect(pr2?.state).toBe("merged");
+    expect(pr2?.merged_at).toEqual(at(5));
+    expect(pr2?.closed_at).toEqual(at(5));
+    expect(pr2?.detail_synced_at).toBeInstanceOf(Date);
+  });
+
+  it("leaves stored open PRs alone after an uncapped incremental search", async () => {
+    await getPrsCollection().insertOne(storedPr(2, { detail_synced_at: at(1) }));
+    gh.search.mockResolvedValue(searchResponse([openPr(1)]));
+    gh.prs.set(`${ORG}/app#1`, openPr(1));
+
+    await syncOpenPrs("token", ORG, at(1));
+
+    expect(fetchedNumbers()).toEqual([1]);
+    const pr2 = await getPrsCollection().findOne({ _id: `${ORG}/app#2` });
+    expect(pr2?.state).toBe("open");
+    expect(pr2?.detail_synced_at).toEqual(at(1));
+  });
+
+  it("stops refetching a missing PR that GitHub no longer has", async () => {
+    await getPrsCollection().insertOne(storedPr(3, { detail_synced_at: at(1) }));
+    capIncrementalSearch([]);
+
+    await syncOpenPrs("token", ORG, at(1));
+    expect(fetchedNumbers()).toEqual([3]);
+
+    // A later, uncapped run doesn't spend a call on it again.
+    gh.pullsGet.mockClear();
+    gh.search.mockResolvedValue(searchResponse([]));
+    await syncOpenPrs("token", ORG, at(1));
+    expect(gh.pullsGet).not.toHaveBeenCalled();
   });
 });
