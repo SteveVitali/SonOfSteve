@@ -5,7 +5,13 @@ vi.mock("./githubRepo.js", () => ({
   getGitHubSettings: vi.fn().mockResolvedValue(null),
 }));
 
+const getAuthenticated = vi.fn();
+vi.mock("./octokitClient.js", () => ({
+  getOctokit: () => ({ users: { getAuthenticated } }),
+}));
+
 import {
+  detectTokenLogin,
   getGitHubConfigSync,
   invalidateSettingsCache,
   resolveGitHubConfig,
@@ -45,7 +51,6 @@ describe("githubConfig", () => {
       expect(config.hotIntervalSeconds).toBe(900);
       expect(config.warmIntervalSeconds).toBe(3600);
       expect(config.defaultScope).toBe("me");
-      expect(config.pinnedRepos).toEqual([]);
       expect(config.contributionRange).toBe("30d");
     });
 
@@ -64,7 +69,6 @@ describe("githubConfig", () => {
         username: "",
         history_days: 0,
         default_scope: "me",
-        pinned_repos: [],
         contribution_range: "",
         sync_enabled: true,
       });
@@ -102,7 +106,6 @@ describe("githubConfig", () => {
         username: "dbuser",
         history_days: 90,
         default_scope: "team",
-        pinned_repos: ["repo1", "repo2"],
         contribution_range: "7d",
         sync_enabled: false,
       });
@@ -113,7 +116,6 @@ describe("githubConfig", () => {
       expect(config.username).toBe("dbuser");
       expect(config.historyDays).toBe(90);
       expect(config.defaultScope).toBe("team");
-      expect(config.pinnedRepos).toEqual(["repo1", "repo2"]);
       expect(config.contributionRange).toBe("7d");
       expect(config.syncEnabled).toBe(false);
     });
@@ -128,7 +130,6 @@ describe("githubConfig", () => {
         username: "",
         history_days: 0,
         default_scope: "me",
-        pinned_repos: [],
         contribution_range: "",
         sync_enabled: true,
       });
@@ -173,6 +174,24 @@ describe("githubConfig", () => {
       invalidateSettingsCache();
       await resolveGitHubConfig();
       expect(mockedGetSettings).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("detectTokenLogin", () => {
+    it("asks GitHub once per token, and again after a failure", async () => {
+      getAuthenticated.mockRejectedValueOnce(new Error("Bad credentials"));
+      expect(await detectTokenLogin("ghp_a")).toBe("");
+
+      getAuthenticated.mockResolvedValue({ data: { login: "octocat" } });
+      expect(await detectTokenLogin("ghp_a")).toBe("octocat");
+      expect(await detectTokenLogin("ghp_a")).toBe("octocat");
+      expect(getAuthenticated).toHaveBeenCalledTimes(2);
+    });
+
+    it("has nothing to detect without a token", async () => {
+      getAuthenticated.mockClear();
+      expect(await detectTokenLogin("")).toBe("");
+      expect(getAuthenticated).not.toHaveBeenCalled();
     });
   });
 });
