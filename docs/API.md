@@ -324,7 +324,7 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 - `query` (required) — the user's query text
 - `owner` (required) — owner ID (e.g., Slack user ID) for memory retrieval
 - `scopes` (required) — KB scope filter array
-- `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research
+- `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research. `SOS_CONTEXT_DEEP_ENABLED=false` turns escalation off whatever this says
 - `maxTokens` (optional, default: from config) — shared token budget for the final context string
 
 **Response:**
