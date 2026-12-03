@@ -148,6 +148,11 @@ async function main() {
         `| ${s.method} | ${s.recall.toFixed(3)} | ${s.ndcg.toFixed(3)} | ${s.medianMs.toFixed(0)} ms | ${cost} | ${s.errors} |`,
       );
     }
+    for (const s of scores.filter((x) => x.firstError)) {
+      print(
+        `\n${s.method}: ${s.errors} failed queries count as finding nothing. First error: ${s.firstError}`,
+      );
+    }
   } finally {
     await stopMongo?.();
     closeFTSStore();

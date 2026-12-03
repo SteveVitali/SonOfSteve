@@ -22,6 +22,8 @@ export interface Score {
   /** LLM cost, where the method calls one and its price is known. */
   costUsd?: number;
   errors: number;
+  /** The first error's message, so a broken run is easy to tell from a bad score. */
+  firstError?: string;
 }
 
 export async function embedAll(
@@ -77,6 +79,7 @@ export async function evaluate(
   let ndcg = 0;
   let cost: number | undefined;
   let errors = 0;
+  let firstError: string | undefined;
   const times: number[] = [];
   for (const [i, q] of data.queries.entries()) {
     const start = performance.now();
@@ -85,8 +88,9 @@ export async function evaluate(
       recall += recallAt(K, ranked, q.relevant);
       ndcg += ndcgAt(K, ranked, q.relevant);
       if (costUsd !== undefined) cost = (cost ?? 0) + costUsd;
-    } catch {
+    } catch (err: unknown) {
       errors++; // counts as finding nothing
+      firstError ??= (err as Error).message?.split("\n")[0].slice(0, 200) ?? String(err);
     }
     times.push(performance.now() - start);
   }
@@ -99,6 +103,7 @@ export async function evaluate(
     medianMs: times[Math.floor(times.length / 2)] ?? 0,
     costUsd: cost,
     errors,
+    firstError,
   };
 }
 
