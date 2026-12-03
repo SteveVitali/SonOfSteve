@@ -152,7 +152,8 @@ describe("CI failure details for a fix run", () => {
     const summary = await new GitHubActionsProvider().getFailureSummary(fake.dir, "b");
     expect(summary).toContain("- test: fail");
     expect(summary).toContain('Log of "test" (end):\nFAIL src/a.test.ts\n  expected 2, got 3');
-    expect(summary).not.toMatch(/ghp_|hunter22|\u001b|2026-12-02T/);
+    expect(summary).not.toMatch(/ghp_|hunter22|2026-12-02T/);
+    expect(summary).not.toContain(String.fromCharCode(27)); // colour codes
     // Only failed Actions jobs: not passing checks, not other CI systems.
     const viewed = fake
       .calls()
