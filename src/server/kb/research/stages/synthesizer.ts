@@ -12,6 +12,7 @@
 import type { KBSearchResult } from "../../../../shared/kbTypes.js";
 import { createLogger } from "../../../../shared/logger.js";
 import type { ResearchConfig } from "../../../../shared/researchTypes.js";
+import { wrapUntrustedContext } from "../../../../shared/untrusted.js";
 import type { StepRecorder } from "../auditLog.js";
 import type { LLMClient } from "../llmClient.js";
 
@@ -75,15 +76,16 @@ function buildSynthesisUserPrompt(
 ): string {
   const { sourceLines, contextBlocks } = buildChunkCitations(chunks);
 
-  const parts = [
-    `Question: ${query}`,
-    "",
-    "Sources:",
-    ...sourceLines,
-    "",
-    "Retrieved context:",
-    contextBlocks.join("\n\n---\n\n"),
-  ];
+  // File names, section headings and chunk text all come from the documents, so
+  // they are wrapped as data. The [n] labels stay inside so citations line up.
+  const retrieved = wrapUntrustedContext(
+    ["Sources:", ...sourceLines, "", "Retrieved context:", contextBlocks.join("\n\n---\n\n")].join(
+      "\n",
+    ),
+    "knowledge base documents",
+  );
+
+  const parts = [`Question: ${query}`, "", retrieved];
 
   if (reasoningTrace) {
     parts.push("", "Research reasoning:", reasoningTrace);
