@@ -632,11 +632,11 @@ Resolves Slack user IDs to display names.
 POST /api/web/prs/stats
 ```
 
-Fetches comment stats for a list of PR URLs (with TTL caching to avoid GitHub API rate limits).
+Returns review-comment stats for up to 20 PR URLs from the synced `github_prs` collection (no GitHub calls). Each URL is looked up as `owner/repo#N`; PRs that haven't been synced get zeros. The Jobs page uses it for PR comment badges.
 
-**Body:** `{ "urls": ["https://github.com/org/repo/pull/42"] }`
+**Body:** `{ "urls": ["https://github.com/acme/api/pull/42"] }`
 
-**Response:** `{ "stats": { "https://...": { ... } } }`
+**Response:** `{ "stats": { "https://github.com/acme/api/pull/42": { "total_threads": 3, "total_comments": 7, "unresolved_threads": 1, "unaddressed_threads": 1 } } }`
 
 ---
 
@@ -1476,45 +1476,58 @@ Returns the RAPTOR summary nodes (level > 0, up to 10,000) for visualization, pl
 ### List PRs (Cached)
 
 ```
-GET /api/web/github/prs?scope=team&repo=my-app&author=alice&status=open&sort=updated&order=desc&limit=50&offset=0
+GET /api/web/github/prs?scope=team&repo=acme/api&state=open&sort=updated&order=desc&limit=50&offset=0
 ```
 
-Returns PRs from the MongoDB cache (populated by the GitHub sync engine). Supports filtering by scope (`me`, `team`, `org`; default from settings), repo, author, and status.
+Returns PRs from the MongoDB cache (populated by the GitHub sync engine). See [GITHUB_HUB.md](GITHUB_HUB.md#rest-api) for details.
 
-`me` uses the saved username, or the login of the token's owner if none is saved. If `me` has no username, or `team` has no team, the response has no PRs and `needs` is `"username"` or `"team"`.
+**Query params:**
+- `scope` — `me`, `team`, `org` (default: the saved `default_scope`, else `me`)
+- `team` — team for `scope=team` (default: the saved team, else `SOS_GITHUB_TEAM_SLUG`)
+- `state` — `open` (default), `merged`, `closed`, `all`
+- `author` — one login; replaces the scope filter
+- `repo` — full `owner/repo`
+- `sort` — `updated` (default), `created`, `title`, `author`, `repo`, `state`, `size` (additions + deletions), `reviews` (review count)
+- `order` — `desc` (default) or `asc`
+- `limit` / `offset` — default 50 / 0
+
+`me` uses the username from Settings or `SOS_GITHUB_USERNAME`, else the login of the token's owner. If `me` has no username, or `team` has no team, the response has no PRs and `needs` is `"username"` or `"team"`.
 
 **Response:**
 ```json
 {
-  "prs": [{ "number": 42, "title": "Fix auth", "repo": "my-app", "author": "alice", "state": "open", "linked_job_task_id": "abc123", ... }],
+  "prs": [{ "_id": "acme/api#42", "number": 42, "title": "Fix auth", "repo": "acme/api", "author": "octocat", "state": "open", "linked_job_task_id": "abc123", ... }],
   "total": 150,
   "scope": "team",
-  "data_source": "cache",
+  "data_source": "partial-cache",
   "backfill_progress": { "completed": 10, "total": 14, "percentage": 71 }
 }
 ```
 
+Each PR is the stored document; `linked_job_task_id` is set when one of the 200 most recent jobs has the PR in its `pr_urls`. `data_source` is `cache` only when every backfill chunk is complete.
+
 ### Get Contributions
 
 ```
-GET /api/web/github/contributions?scope=team&range=30d&login=alice
+GET /api/web/github/contributions?scope=team&range=30d
 ```
 
-Returns pre-aggregated contribution data (PRs merged, reviews, comments) from the cache. Supports time ranges (`7d`, `30d`, `90d`, `365d`), scope filtering, and grouping.
+Returns daily contribution counts from `github_contributions`, summed for the window: a summary, a time series and, for team and org scopes, a leaderboard. `commits` and `review_comments` are always 0. See [GITHUB_HUB.md](GITHUB_HUB.md#analytics-and-contribution-metrics) for what each field counts.
 
 **Query params:**
-- `scope` — `me`, `team`, `org` (default from settings)
-- `range` — `7d`, `30d`, `90d`, `365d` (default from settings, else `30d`)
-- `login` — filter to a specific GitHub user
-- `start` / `end` — explicit date range (overrides `range`)
-- `group_by` — `day`, `week`, `month` (default: `week`)
+- `scope` — `me`, `team`, `org` (default: the saved `default_scope`, else `me`); `team` as for PRs
+- `range` — `Nd`, `Nm` (30-day months) or `Ny` (365 days), e.g. `7d`, `90d`, `1y`; anything else means 30 days (default: the saved `contribution_range`, else `30d`)
+- `login` — one GitHub user; replaces the scope and turns off the leaderboard
+- `start` / `end` — explicit dates, both required (override `range`)
+- `group_by` — `day` (`%Y-%m-%d`), `week` (`%Y-%U`, Sunday-based weeks; the default), `month` (`%Y-%m`)
 
 **Response:**
 ```json
 {
-  "summary": { "prs_opened": 15, "prs_merged": 12, "prs_closed": 1, "reviews_submitted": 24, "review_comments": 47, "commits": 30, "additions": 5000, "deletions": 2000, "repos_touched": ["my-app", "my-lib"] },
-  "data_points": [{ "period": "2025-09", "prs_merged": 2, "reviews_submitted": 3, "commits": 5, "additions": 800, "deletions": 200 }],
-  "leaderboard": [{ "login": "alice", "avatar_url": "...", "name": "Alice", "prs_merged": 5, "reviews_submitted": 10, "additions": 2000, "deletions": 500, "repos_touched": ["my-app"] }],
+  "summary": { "prs_opened": 15, "prs_merged": 12, "prs_closed": 1, "reviews_submitted": 24, "review_comments": 0, "commits": 0, "additions": 5000, "deletions": 2000, "repos_touched": ["acme/api", "acme/web"] },
+  "data_points": [{ "period": "2026-47", "prs_merged": 2, "reviews_submitted": 3, "commits": 0, "additions": 800, "deletions": 200 }],
+  "leaderboard": [{ "login": "octocat", "avatar_url": "...", "name": "The Octocat", "prs_merged": 5, "reviews_submitted": 10, "additions": 2000, "deletions": 500, "repos_touched": ["acme/api"] }],
+  "leaderboard_totals": { "prs_merged": 12, "reviews_submitted": 24, "additions": 5000, "deletions": 2000, "unique_repos": 2, "member_count": 4 },
   "data_source": "cache",
   "scope": "team",
   "range": "30d"
@@ -1529,9 +1542,9 @@ Returns pre-aggregated contribution data (PRs merged, reviews, comments) from th
 GET /api/web/github/teams
 ```
 
-Returns cached org teams.
+Returns cached org teams, sorted by name.
 
-**Response:** `{ "teams": [{ "slug": "platform-eng", "name": "Platform Engineering", "member_count": 12 }] }`
+**Response:** `{ "teams": [{ "_id": "acme/platform", "slug": "platform", "name": "Platform", "parent_slug": "engineering", "member_count": 12, ... }] }`
 
 ### List Team Members
 
@@ -1539,9 +1552,9 @@ Returns cached org teams.
 GET /api/web/github/teams/:slug/members
 ```
 
-Returns cached members of a specific team.
+Returns cached members of a team, sorted by login. Members of its child teams are included.
 
-**Response:** `{ "members": [{ "login": "alice", "avatar_url": "...", "name": "Alice" }] }`
+**Response:** `{ "members": [{ "_id": "octocat", "login": "octocat", "avatar_url": "...", "teams": ["platform", "engineering"] }] }`
 
 ### List Org Members
 
@@ -1549,9 +1562,9 @@ Returns cached members of a specific team.
 GET /api/web/github/members
 ```
 
-Returns cached org members.
+Returns cached org members, sorted by login.
 
-**Response:** `{ "members": [{ "login": "alice", "avatar_url": "..." }] }`
+**Response:** `{ "members": [{ "_id": "octocat", "login": "octocat", "avatar_url": "...", "teams": [] }] }`
 
 ### Get Sync Status
 
@@ -1559,14 +1572,19 @@ Returns cached org members.
 GET /api/web/github/sync-status
 ```
 
-Returns current sync engine status: whether sync is enabled/running, task queue state, backfill progress, and rate limit status.
+Returns the sync engine's state, backfill progress, rate limits and cached counts. `enabled` means sync is switched on (which needs an org) and a token is set; `running` means the engine started and sync is on, so tasks will run. `rate_limit_blocked` appears only when the background REST budget or the search bucket is empty.
 
 **Response:**
 ```json
 {
-  "service": { "enabled": true, "running": true, "tasks": [{ "id": "hot-prs", "type": "hot-prs", "priority": 1, "nextRunAt": "...", "lastRunAt": "..." }] },
-  "backfill": { "total": 14, "complete": 10, "pending": 3, "failed": 1, "percent_complete": 71.4 },
-  "rate_limits": { "rest": { "remaining": 4500, "limit": 5000, "resets_at": "..." }, "search": { "tokens_available": 28, "limit": 30 }, "backfill_budget_available": 3500 }
+  "enabled": true,
+  "running": true,
+  "active_task": { "type": "backfill-chunk", "started_at": "..." },
+  "backfill": { "total_chunks": 14, "completed_chunks": 10, "failed_chunks": 1, "prs_total": 2847, "in_progress_chunk": "prs:acme:2026-02-23..2026-03-23", "oldest_data_available": "...", "newest_data_available": "..." },
+  "rate_limit": { "rest": { "remaining": 4500, "limit": 5000, "resets_at": "..." }, "search": { "tokens_available": 28, "limit": 30 }, "backfill_budget_available": 3500 },
+  "cached_counts": { "prs": 2911, "open_prs": 64, "members": 127, "teams": 9 },
+  "hot_sync": { "last_run_at": "...", "next_run_at": "...", "interval_seconds": 900 },
+  "warm_sync": { "last_run_at": "...", "next_run_at": "...", "interval_seconds": 3600 }
 }
 ```
 
@@ -1576,9 +1594,9 @@ Returns current sync engine status: whether sync is enabled/running, task queue 
 GET /api/web/github/sync-log?limit=50
 ```
 
-Returns recent sync activity log entries.
+Returns stored sync log entries, newest first. Query params: `limit` (default 100), `since` (ISO date), `category` (`hot_sync`, `backfill`, `org_sync`, `contribution_sync`). `debug` entries are never stored.
 
-**Response:** `{ "entries": [{ "level": "info", "category": "hot_sync", "message": "Synced 5 open PRs", "created_at": "..." }] }`
+**Response:** `{ "entries": [{ "ts": "...", "level": "info", "category": "hot_sync", "message": "Hot sync (incremental): 5 PRs, 5 enriched in 8123ms", "details": { "items_fetched": 5, "duration_ms": 8123 } }] }`
 
 ### Subscribe to Sync Log (SSE)
 
@@ -1586,9 +1604,9 @@ Returns recent sync activity log entries.
 GET /api/web/github/sync-log/stream
 ```
 
-Server-Sent Events stream of real-time sync activity. First replays recent history, then streams new entries as they occur.
+Server-Sent Events stream of new sync log entries as they occur, `debug` included. There is no replay; fetch `/sync-log` for history. A `: keepalive` comment is sent every 15 s. `EventSource` can't send headers, so the token may be passed as `?token=`, which is accepted only on GET requests that accept `text/event-stream`.
 
-**Events:** `data: { "level": "info", "category": "backfill", "message": "...", "created_at": "..." }`
+**Events:** unnamed `message` events, `data: { "ts": "...", "level": "info", "category": "backfill", "message": "..." }`
 
 ### Get Sync Chunks
 
@@ -1596,12 +1614,12 @@ Server-Sent Events stream of real-time sync activity. First replays recent histo
 GET /api/web/github/sync-chunks
 ```
 
-Returns all backfill chunk documents for timeline visualization.
+Returns the org's backfill chunks for the timeline, oldest first. `status` is `pending`, `in_progress`, `complete`, `partial` (some days were over GitHub's 1,000-result search cap; `error` names them) or `failed`.
 
 **Response:**
 ```json
 {
-  "chunks": [{ "_id": "prs:octo-org:2024-01-01..2024-01-29", "status": "complete", "chunk_start": "...", "chunk_end": "...", "total_items": 42, "pages_fetched": 3 }]
+  "chunks": [{ "id": "prs:acme:2025-12-01..2025-12-29", "start": "2025-12-01", "end": "2025-12-29", "status": "complete", "total_items": 42, "attempt": 1, "completed_at": "..." }]
 }
 ```
 
@@ -1611,11 +1629,13 @@ Returns all backfill chunk documents for timeline visualization.
 POST /api/web/github/sync/trigger
 ```
 
-Manually triggers a specific sync task to run immediately.
+Manually triggers a specific sync task to run immediately. `backfill` also resets failed and stuck chunks to `pending`.
 
 **Body:** `{ "scope": "prs" }` (one of: `prs`, `backfill`, `teams`, `contributions`)
 
-**Response (200):** `{ "ok": true }`
+**Response (200):** `{ "ok": true, "triggered": "prs" }`
+
+**Response (400):** `{ "error": "Unknown scope: <scope>" }`
 
 **Response (409):** sync isn't running (no token, no org, or background sync switched off), so nothing would run the task.
 
@@ -1625,14 +1645,14 @@ Manually triggers a specific sync task to run immediately.
 GET /api/web/github/settings
 ```
 
-Returns the current GitHub Hub settings (merged from DB + env + defaults), including token validation.
+Returns the current GitHub Hub settings (merged from DB + env + defaults), the saved overrides, and token status. Each call checks the token with one `GET /user` request; the token itself is never returned. If no username is set, `resolved.username` shows the token owner's login.
 
 **Response:**
 ```json
 {
   "resolved": {
-    "org": "octo-org",
-    "team_slug": "my-team",
+    "org": "acme",
+    "team_slug": "platform",
     "username": "octocat",
     "history_days": 365,
     "default_scope": "team",
@@ -1656,13 +1676,13 @@ Returns the current GitHub Hub settings (merged from DB + env + defaults), inclu
 POST /api/web/github/settings
 ```
 
-Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes take effect immediately, and starts sync if it wasn't running and now can (for example, an org was just set).
+Saves GitHub Hub settings to MongoDB. Only `org`, `team_slug`, `username`, `history_days`, `default_scope`, `contribution_range` and `sync_enabled` are stored; other keys are ignored, and values aren't type-checked. Clears the config cache, so requests see the new values at once, and starts sync if it wasn't running and now can (for example, an org was just set). Switching sync off idles the engine at its next task. `history_days` takes effect at the next restart.
 
 **Body:**
 ```json
 {
-  "org": "octo-org",
-  "team_slug": "my-team",
+  "org": "acme",
+  "team_slug": "platform",
   "sync_enabled": true,
   "history_days": 365,
   "default_scope": "team",

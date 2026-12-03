@@ -29,9 +29,9 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `DISCORD_BOT_USER_ID` | No | Bot's Discord user ID (same as Application ID). Required if Discord is enabled. |
 | `SOS_DISCORD_JOB_OWNER` | No (default: `SOS_OWNER_ID`) | The Discord user ID trusted as the owner. Only needed if it differs from `SOS_OWNER_ID` |
 | `SOS_DISCORD_NOTIFY_USER` | No | Always @-mention this Discord user ID in bot messages (for personal notifications) |
-| `SOS_GITHUB_ORG` | No | Default GitHub organization slug for team queries (e.g., `my-company`) |
-| `SOS_GITHUB_TEAM_SLUG` | No | Default GitHub team slug for team queries (e.g., `platform-eng`) |
-| `SOS_GITHUB_USERNAME` | No | GitHub username for personal queries. Auto-detected via `gh api user` if not set. |
+| `SOS_GITHUB_ORG` | No | GitHub organization for the GitHub Hub and GitHub chat queries (e.g., `acme`). See [GitHub Hub](#github-hub-sync-engine) |
+| `SOS_GITHUB_TEAM_SLUG` | No | Default GitHub team for team queries (e.g., `platform`) |
+| `SOS_GITHUB_USERNAME` | No | GitHub username for "my" queries. Settings override it. Without either, the web UI uses the token owner's login; chat "my" queries find nothing |
 | `SOS_ROUTING_CONFIG` | No | Path to `routing-config.yaml`. Auto-generated with defaults if missing. Falls back to same directory as `SOS_REPO_REGISTRY`. |
 | `SOS_MODEL_CONFIG` | No | Path to `model-config.yaml`. Auto-generated with defaults if missing. |
 | `SOS_WORKSPACE_ROOT` | No | Directory for clones/worktrees (also used by server for worktree status endpoint) |
@@ -67,14 +67,14 @@ One Anthropic key (or a gateway through `SOS_LLM_BASE_URL`) runs the coding pipe
 
 ## GitHub Hub (Sync Engine)
 
-The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync. Configuration uses a three-tier precedence: MongoDB settings (from the UI Settings tab) > environment variables > defaults. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Setting the org in the UI, or switching sync back on, starts sync without a restart; unticking "Enable background sync" pauses it.
+The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync; see [GITHUB_HUB.md](GITHUB_HUB.md) for how it works. Configuration uses a three-tier precedence: MongoDB settings (Git → Settings in the web UI) > environment variables > defaults. Sync, the web UI and GitHub chat queries all resolve it the same way. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Setting the org in the UI, or switching sync back on, starts sync without a restart; unticking "Enable background sync" pauses it. The token, chunk and interval variables have no UI setting. They and the history depth are read when sync starts, so changing them needs a restart.
 
 | Variable | Required | Description |
 |---|---|---|
 | `SOS_GITHUB_TOKEN` | Only if GitHub Hub sync is used | GitHub Personal Access Token (classic PAT with `repo` + `read:org` scopes, SSO-authorized). Required for the sync engine. |
 | `SOS_GITHUB_ORG` | Only if GitHub Hub sync is used | GitHub organization slug. No default; sync stays off without it. |
 | `SOS_GITHUB_TEAM_SLUG` | No | GitHub team slug within the org, used by team queries and recaps |
-| `SOS_GITHUB_USERNAME` | No | GitHub username for personal queries |
+| `SOS_GITHUB_USERNAME` | No | GitHub username for "my" queries. Without it (or a Settings value), the web UI's "Me" scope uses the token owner's login |
 | `SOS_GITHUB_HISTORY_DAYS` | No (default: `365`) | How many days of history to backfill |
 | `SOS_GITHUB_CHUNK_DAYS` | No (default: `28`) | Size of each backfill chunk in days |
 | `SOS_GITHUB_CHUNK_EPOCH` | No (default: `2024-01-01`) | Epoch anchor date for deterministic chunk boundaries |
