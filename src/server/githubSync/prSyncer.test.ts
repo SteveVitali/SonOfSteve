@@ -1,0 +1,212 @@
+import { type Db, MongoClient } from "mongodb";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GitHubPrDoc } from "../../shared/githubTypes.js";
+import { _setTestDb } from "../mongo.js";
+
+// A fake GitHub: `prs` is what GitHub knows, `search` answers search queries.
+const gh = vi.hoisted(() => ({
+  prs: new Map<string, FakePr>(),
+  search: vi.fn(),
+  pullsGet: vi.fn(),
+  listReviews: vi.fn(),
+  listReviewComments: vi.fn(),
+}));
+
+interface FakePr {
+  repo: string;
+  number: number;
+  state: "open" | "closed";
+  created_at: string;
+  updated_at: string;
+  closed_at?: string;
+  merged_at?: string;
+  requested_reviewers?: string[];
+}
+
+vi.mock("./octokitClient.js", () => ({
+  getOctokit: () => ({
+    rest: { search: { issuesAndPullRequests: gh.search } },
+    pulls: {
+      get: gh.pullsGet,
+      listReviews: gh.listReviews,
+      listReviewComments: gh.listReviewComments,
+    },
+  }),
+  getRateLimitBudget: () => ({
+    acquireSearch: async () => {},
+    canSpendRest: () => true,
+    consumeRest: () => {},
+  }),
+  updateBudgetFromResponse: () => {},
+}));
+
+vi.mock("./syncEventLog.js", () => ({
+  writeSyncLog: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("./githubConfig.js", () => ({
+  resolveGitHubConfig: vi.fn().mockResolvedValue({ username: "me" }),
+}));
+
+import { getPrsCollection } from "./githubRepo.js";
+import { syncOpenPrs } from "./prSyncer.js";
+
+const ORG = "acme";
+const T0 = Date.parse("2025-06-01T00:00:00Z");
+const HOUR = 3_600_000;
+const at = (hours: number) => new Date(T0 + hours * HOUR);
+
+let mongod: MongoMemoryServer;
+let client: MongoClient;
+let db: Db;
+
+beforeAll(async () => {
+  mongod = await MongoMemoryServer.create();
+  client = new MongoClient(mongod.getUri());
+  await client.connect();
+  db = client.db("test_pr_syncer");
+  _setTestDb(db);
+});
+
+afterAll(async () => {
+  await client.close();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await db.collection("github_prs").deleteMany({});
+  gh.prs.clear();
+  vi.clearAllMocks();
+  gh.pullsGet.mockImplementation(
+    async (args: { owner: string; repo: string; pull_number: number }) => {
+      const pr = gh.prs.get(`${args.owner}/${args.repo}#${args.pull_number}`);
+      if (!pr) throw new Error("Not Found");
+      return { headers: {}, data: toDetail(pr) };
+    },
+  );
+  gh.listReviews.mockResolvedValue({ headers: {}, data: [] });
+  gh.listReviewComments.mockResolvedValue({ headers: {}, data: [] });
+  gh.search.mockResolvedValue(searchResponse([]));
+});
+
+function toDetail(pr: FakePr) {
+  return {
+    state: pr.state,
+    created_at: pr.created_at,
+    updated_at: pr.updated_at,
+    closed_at: pr.closed_at ?? null,
+    merged_at: pr.merged_at ?? null,
+    additions: 10,
+    deletions: 2,
+    changed_files: 1,
+    head: { ref: "feature" },
+    base: { ref: "main" },
+    draft: false,
+    body: "",
+    requested_reviewers: (pr.requested_reviewers ?? []).map((login) => ({ login })),
+  };
+}
+
+function toSearchItem(pr: FakePr) {
+  return {
+    number: pr.number,
+    title: `PR ${pr.number}`,
+    state: pr.state,
+    user: { login: "author" },
+    labels: [],
+    created_at: pr.created_at,
+    updated_at: pr.updated_at,
+    closed_at: pr.closed_at ?? null,
+    pull_request: { merged_at: pr.merged_at ?? null },
+    repository_url: `https://api.github.com/repos/${pr.repo}`,
+  };
+}
+
+function searchResponse(items: FakePr[], totalCount = items.length) {
+  return { headers: {}, data: { total_count: totalCount, items: items.map(toSearchItem) } };
+}
+
+/** A stored PR doc, as an earlier sync would have left it. */
+function storedPr(number: number, fields: Partial<GitHubPrDoc>): GitHubPrDoc {
+  return {
+    _id: `${ORG}/app#${number}`,
+    org: ORG,
+    repo: `${ORG}/app`,
+    number,
+    title: `PR ${number}`,
+    author: "author",
+    state: "open",
+    is_draft: false,
+    head_ref: "feature",
+    base_ref: "main",
+    additions: 1,
+    deletions: 1,
+    changed_files: 1,
+    labels: [],
+    created_at: at(0),
+    updated_at: at(0),
+    requested_reviewers: [],
+    reviews: [],
+    synced_at: at(0),
+    ...fields,
+  };
+}
+
+const fetchedNumbers = () =>
+  gh.pullsGet.mock.calls.map((call) => (call[0] as { pull_number: number }).pull_number).sort();
+
+describe("syncOpenPrs detail refresh", () => {
+  it("re-enriches open PRs updated since their detail sync and closed PRs once after they close", async () => {
+    await getPrsCollection().insertMany([
+      // Open, updated after its detail was fetched: a reviewer was requested since.
+      storedPr(1, { updated_at: at(2), detail_synced_at: at(1), requested_reviewers: [] }),
+      // Open, unchanged since its detail was fetched.
+      storedPr(2, { updated_at: at(0), detail_synced_at: at(1) }),
+      // Merged after its detail was fetched: gets one final refresh.
+      storedPr(3, {
+        state: "merged",
+        updated_at: at(2),
+        merged_at: at(2),
+        closed_at: at(2),
+        detail_synced_at: at(1),
+      }),
+      // Merged before its detail was fetched, commented on later: left alone.
+      storedPr(4, {
+        state: "merged",
+        updated_at: at(3),
+        merged_at: at(0),
+        closed_at: at(0),
+        detail_synced_at: at(1),
+      }),
+    ]);
+    const common = { repo: `${ORG}/app`, created_at: at(0).toISOString() };
+    gh.prs.set(`${ORG}/app#1`, {
+      ...common,
+      number: 1,
+      state: "open",
+      updated_at: at(2).toISOString(),
+      requested_reviewers: ["Bob"],
+    });
+    gh.prs.set(`${ORG}/app#3`, {
+      ...common,
+      number: 3,
+      state: "closed",
+      updated_at: at(2).toISOString(),
+      merged_at: at(2).toISOString(),
+      closed_at: at(2).toISOString(),
+    });
+
+    await syncOpenPrs("token", ORG, at(1));
+
+    expect(fetchedNumbers()).toEqual([1, 3]);
+    const pr1 = await getPrsCollection().findOne({ _id: `${ORG}/app#1` });
+    expect(pr1?.requested_reviewers).toEqual(["bob"]);
+    expect(pr1?.detail_synced_at?.getTime()).toBeGreaterThan(at(2).getTime());
+
+    // Nothing changed on GitHub since, so the next run fetches nothing.
+    gh.pullsGet.mockClear();
+    await syncOpenPrs("token", ORG, at(1));
+    expect(gh.pullsGet).not.toHaveBeenCalled();
+  });
+});

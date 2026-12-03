@@ -89,17 +89,18 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
       await upsertPrsBatch(prs, { preserveDetailFields: true });
     }
 
-    // Enrich PRs that haven't been enriched yet (detail_synced_at missing), open
-    // ones first. Closed ones are left over when the budget ran out earlier.
+    // Enrich PRs whose detail is missing or out of date (see
+    // needsDetailRefresh), open ones first. Closed ones without detail are
+    // left over when the budget ran out earlier.
     const orgLower = org.toLowerCase();
-    const unenriched = await getPrsCollection()
-      .find({ org: orgLower, detail_synced_at: { $exists: false } } as any)
+    const toEnrich = await getPrsCollection()
+      .find({ org: orgLower, ...DETAIL_REFRESH_FILTER } as any)
       .sort({ state: -1, updated_at: -1 }) // "open" sorts last alphabetically
       .limit(200)
       .toArray();
     let enrichedCount = 0;
-    if (unenriched.length > 0) {
-      enrichedCount = await enrichPrDetails(token, unenriched, budget);
+    if (toEnrich.length > 0) {
+      enrichedCount = await enrichPrDetails(token, toEnrich, budget);
     }
 
     const duration = Date.now() - startTime;
@@ -550,6 +551,35 @@ function parseSearchItem(item: SearchIssueItem): GitHubPrDoc | null {
 // --- Detail Enrichment ---
 
 /**
+ * Mongo filter matching needsDetailRefresh. Search upserts keep the detail
+ * fields as they were, so without the refresh clauses reviewers, reviews,
+ * comment stats, size and body would stay as first seen.
+ */
+const DETAIL_REFRESH_FILTER = {
+  $or: [
+    { detail_synced_at: { $exists: false } },
+    { state: "open", $expr: { $gt: ["$updated_at", "$detail_synced_at"] } },
+    {
+      state: { $in: ["closed", "merged"] },
+      $expr: { $gt: [{ $ifNull: ["$closed_at", "$merged_at"] }, "$detail_synced_at"] },
+    },
+  ],
+};
+
+/**
+ * Whether a PR's detail fields need fetching: never fetched, an open PR
+ * changed on GitHub since, or a PR closed since (one final refresh, after
+ * which a closed PR's detail is left alone).
+ */
+function needsDetailRefresh(pr: GitHubPrDoc): boolean {
+  if (!pr.detail_synced_at) return true;
+  const syncedMs = pr.detail_synced_at.getTime();
+  if (pr.state === "open") return pr.updated_at.getTime() > syncedMs;
+  const closedAt = pr.closed_at ?? pr.merged_at;
+  return !!closedAt && closedAt.getTime() > syncedMs;
+}
+
+/**
  * Enrich PRs with detail fields not available from search:
  * additions, deletions, head_ref, base_ref, changed_files, reviews, review requests.
  *
@@ -575,8 +605,8 @@ async function enrichPrDetails(
   }
 
   for (const pr of prs) {
-    // Skip PRs that have already been enriched
-    if (pr.detail_synced_at) {
+    // Skip PRs whose detail is still current
+    if (!needsDetailRefresh(pr)) {
       continue;
     }
 
@@ -635,13 +665,17 @@ async function enrichPrDetails(
         submitted_at: new Date(r.submitted_at || r.created_at),
       }));
 
-      // Derive review_decision from reviews
+      // Derive review_decision from reviews. Clear it otherwise, since a
+      // refresh starts from the stored doc and dismissed reviews must not
+      // leave the old decision behind.
       const approvals = pr.reviews.filter((r) => r.state === "APPROVED");
       const changesRequested = pr.reviews.filter((r) => r.state === "CHANGES_REQUESTED");
       if (changesRequested.length > 0) {
         pr.review_decision = "CHANGES_REQUESTED";
       } else if (approvals.length > 0) {
         pr.review_decision = "APPROVED";
+      } else {
+        pr.review_decision = undefined;
       }
 
       // Fetch review comments for thread stats (total, unresolved, unaddressed)
