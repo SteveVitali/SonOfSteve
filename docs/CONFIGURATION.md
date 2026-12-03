@@ -178,21 +178,21 @@ context: gpt-4.1-mini
 
 ## Memory System
 
-The persistent memory system learns from the owner's interactions (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults; settings saved in the web UI's Memory tab override them, are validated against these keys and types, and take effect immediately (including the on/off switch).
+The memory system learns from the owner's chat interactions (Slack and Discord mentions from the owner, and every web chat message) and injects relevant memories and a user profile into later prompts. It needs the embedding and LLM keys above. Configuration uses environment variables with sensible defaults; settings saved in the web UI's Memory tab override them, are validated against these keys and types, and take effect immediately (including the on/off switch). Saving stores every value as an override; **Reset to Defaults** (`DELETE /api/web/memory/config`) removes them all. [MEMORY.md](MEMORY.md) describes the pipelines, search and storage in detail.
 
-Memory belongs to the owner. The web API derives the owner from server config (the Slack owner, else the Discord owner) and never from a request body; a request may only pick among the owner's own IDs. The fact extractor may update or invalidate only memories it was shown for that owner.
+Memory belongs to the owner. The web API derives the owner from server config (the Slack owner, else the Discord owner, else `owner` on a web-only install) and never from a request body; a request may only pick among the owner's own IDs. The fact extractor may update or invalidate only memories it was shown for that owner.
 
 | Variable | Default | Description |
 |---|---|---|
 | `SOS_MEMORY_ENABLED` | `true` | Enable/disable the entire memory system |
-| `SOS_MEMORY_MODEL` | `gpt-4.1-mini` | LLM model for fact extraction, curation, reflection, and evolution |
-| `SOS_MEMORY_RETRIEVAL_MAX_MEMORIES` | `8` | Max memories injected into `{MEMORY_CONTEXT}` |
-| `SOS_MEMORY_RETRIEVAL_MAX_TOKENS` | `1500` | Token budget for `{MEMORY_CONTEXT}` |
-| `SOS_MEMORY_RETRIEVAL_MIN_SCORE` | `0.3` | Minimum composite score for a memory to be included in context |
+| `SOS_MEMORY_MODEL` | `gpt-4.1-mini` | LLM model for fact extraction, curation, reflection, and evolution (the `memory` role; `model-config.yaml` takes precedence) |
+| `SOS_MEMORY_RETRIEVAL_MAX_MEMORIES` | `8` | Max memories injected into the legacy `{MEMORY_CONTEXT}`, and the default `limit` of `POST /api/web/memory/search`. The default `{CONTEXT}` path takes `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` memories instead |
+| `SOS_MEMORY_RETRIEVAL_MAX_TOKENS` | `1500` | Token budget for the legacy `{MEMORY_CONTEXT}` only; `{CONTEXT}` shares `SOS_CONTEXT_MAX_TOKENS` |
+| `SOS_MEMORY_RETRIEVAL_MIN_SCORE` | `0.3` | Minimum composite score for a memory to be returned by any memory search |
 | `SOS_MEMORY_RECENCY_HALFLIFE_DAYS` | `30` | Half-life (in days) for the recency decay function in composite scoring |
-| `SOS_MEMORY_EXTRACTION_MIN_TURNS` | `1` | Minimum conversation turns before extraction triggers |
+| `SOS_MEMORY_EXTRACTION_MIN_TURNS` | `1` | Not used |
 | `SOS_MEMORY_EXTRACTION_SKIP_ACTIONS` | `no_op` | Comma-separated routed actions to skip extraction for |
-| `SOS_MEMORY_EXTRACTION_MAX_FACTS` | `5` | Max facts extracted per LLM call |
+| `SOS_MEMORY_EXTRACTION_MAX_FACTS` | `5` | Number of facts the extraction prompt asks for at most (a prompt instruction, not enforced) |
 | `SOS_MEMORY_WEIGHT_SIMILARITY` | `0.45` | Weight for vector similarity in composite scoring (sum of all weights should be 1.0) |
 | `SOS_MEMORY_WEIGHT_RECENCY` | `0.20` | Weight for recency in composite scoring |
 | `SOS_MEMORY_WEIGHT_IMPORTANCE` | `0.20` | Weight for importance in composite scoring |
@@ -202,8 +202,8 @@ Memory belongs to the owner. The web API derives the owner from server config (t
 | `SOS_MEMORY_EVOLUTION_LINK_THRESHOLD` | `0.6` | Minimum similarity for creating a memory link |
 | `SOS_MEMORY_REFLECTION_ENABLED` | `true` | Enable periodic reflection and user profile synthesis |
 | `SOS_MEMORY_REFLECTION_INTERVAL_HOURS` | `24` | Minimum hours between reflection runs per owner |
-| `SOS_MEMORY_REFLECTION_MIN_EPISODES` | `10` | Minimum new episodes required to trigger reflection |
-| `SOS_MEMORY_SIGNAL_DELAY_MS` | `300000` | Delay (ms) before collecting feedback signals (default: 5 min) |
+| `SOS_MEMORY_REFLECTION_MIN_EPISODES` | `10` | Episodes needed for a reflection run: new since the last run for scheduled runs, any of the latest 200 for manual runs |
+| `SOS_MEMORY_SIGNAL_DELAY_MS` | `300000` | Age (ms) at which an episode's feedback signals are collected, once (default: 5 min) |
 | `SOS_MEMORY_SIGNAL_NO_RESPONSE_TIMEOUT_MS` | `1800000` | Timeout (ms) for detecting "no response" signal (default: 30 min) |
 | `SOS_MEMORY_STORAGE_DIR` | `$SOS_WORKSPACE_ROOT/memory` (or `.sos-memory` in the project root if no workspace root) | Directory for memory LanceDB vector data and SQLite FTS5 keyword indexes |
 
