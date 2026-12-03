@@ -38,6 +38,7 @@ export function MemoryBrowser({ onNavigateEpisode, initialQuery }: MemoryBrowser
       const res = await listMemoryNotes({
         type: typeFilter || undefined,
         tag: tagFilter || undefined,
+        include_invalidated: showInvalidated || undefined,
         limit: PAGE_SIZE,
         offset,
       });
@@ -48,7 +49,7 @@ export function MemoryBrowser({ onNavigateEpisode, initialQuery }: MemoryBrowser
     } finally {
       setLoading(false);
     }
-  }, [typeFilter, tagFilter, offset]);
+  }, [typeFilter, tagFilter, showInvalidated, offset]);
 
   const runSearch = useCallback(
     async (q: string) => {
@@ -62,6 +63,7 @@ export function MemoryBrowser({ onNavigateEpisode, initialQuery }: MemoryBrowser
         const res = await searchMemoryNotes({
           query: q,
           memory_types: typeFilter ? [typeFilter] : undefined,
+          tags: tagFilter ? [tagFilter] : undefined,
           limit: 25,
         });
         setSearchResults(res.results);
@@ -71,7 +73,7 @@ export function MemoryBrowser({ onNavigateEpisode, initialQuery }: MemoryBrowser
         setSearching(false);
       }
     },
-    [typeFilter],
+    [typeFilter, tagFilter],
   );
 
   useEffect(() => {
@@ -110,12 +112,8 @@ export function MemoryBrowser({ onNavigateEpisode, initialQuery }: MemoryBrowser
     }
   };
 
-  // Filter invalidated in list mode (search mode doesn't return invalidated by default)
-  const displayMemories = isSearchMode
-    ? searchResults.map((r) => r.memory)
-    : showInvalidated
-      ? memories
-      : memories.filter((m) => !m.invalidated_at);
+  // The list route leaves out invalidated memories unless asked for them.
+  const displayMemories = isSearchMode ? searchResults.map((r) => r.memory) : memories;
 
   const searchResultMap = new Map<string, MemorySearchResult>();
   for (const r of searchResults) {
@@ -182,7 +180,10 @@ export function MemoryBrowser({ onNavigateEpisode, initialQuery }: MemoryBrowser
             <input
               type="checkbox"
               checked={showInvalidated}
-              onChange={(e) => setShowInvalidated(e.target.checked)}
+              onChange={(e) => {
+                setShowInvalidated(e.target.checked);
+                setOffset(0);
+              }}
             />
             Show invalidated
           </label>

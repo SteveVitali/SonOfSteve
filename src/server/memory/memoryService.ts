@@ -111,6 +111,16 @@ export async function applyMemoryConfig(config: MemoryConfig): Promise<void> {
 }
 
 /**
+ * The effective config (env defaults plus web UI overrides) while memory is
+ * switched on and its stores are ready, else null. Both read paths, legacy and
+ * unified context assembly, gate on this so the Memory → Config switch and
+ * settings apply to every prompt.
+ */
+export function getActiveMemoryConfig(): MemoryConfig | null {
+  return memoryConfig?.enabled && initialized ? memoryConfig : null;
+}
+
+/**
  * Shutdown the memory system.
  * Closes vector store and FTS store connections.
  */
@@ -208,12 +218,13 @@ export async function getMemoryContext(
   userMessage: string,
   owner: string,
 ): Promise<{ memoryContext: string; userContext: string }> {
-  if (!memoryConfig?.enabled || !initialized) {
+  const config = getActiveMemoryConfig();
+  if (!config) {
     return { memoryContext: "", userContext: "" };
   }
 
   const [memoryContext, userContext] = await Promise.all([
-    buildMemoryContext(userMessage, owner, memoryConfig),
+    buildMemoryContext(userMessage, owner, config),
     buildUserContext(owner),
   ]);
 

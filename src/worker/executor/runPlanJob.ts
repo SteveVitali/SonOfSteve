@@ -2,10 +2,11 @@ import { createLogger } from "../../shared/logger.js";
 import { computeTokenCost } from "../../shared/modelPricing.js";
 import { jobRequester } from "../../shared/owner.js";
 import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
 import { EventEmitter } from "../events.js";
-import { type ClaudeResult, runClaudePlan } from "./claude.js";
+import { type ClaudeResult, formatThreadContext, runClaudePlan } from "./claude.js";
 import { LeaseAbortedError, RequeueError } from "./errors.js";
 import { loadRegistry } from "./repoRegistry.js";
 import { resolveRepo } from "./repoResolver.js";
@@ -101,22 +102,19 @@ export async function runPlanJob(
     if (job.slack?.channel_id && job.slack?.thread_ts) {
       try {
         const messages = await api.fetchSlackThread(job.slack.channel_id, job.slack.thread_ts);
-        if (messages.length > 0) {
-          threadContext = messages
-            // biome-ignore lint/suspicious/noExplicitAny: dynamic type
-            .map((m: any) => `[${m.user}]: ${m.text}`)
-            .join("\n")
-            .slice(0, 5000);
-        }
+        if (messages.length > 0) threadContext = formatThreadContext(messages);
       } catch {
         // Non-fatal
       }
     }
 
     // 4) Fetch unified context (KB + Memory) via context assembly layer.
-    //    Falls back to legacy KB-only research if unified endpoint unavailable.
+    //    Opt-in (SOS_JOB_KB_CONTEXT=true), as for coding jobs: retrieved text may come
+    //    from other people, and the approved plan goes into the coding job's prompt.
+    //    The client returns an empty context on any failure, so a failed fetch
+    //    just means no context.
     let kbContext: string | undefined;
-    try {
+    if (config.jobKbContext) {
       const unified = await api.getUnifiedContext({
         query: job.task_text,
         owner: jobRequester(job) || "system",
@@ -133,44 +131,11 @@ export async function runPlanJob(
           duration_ms: unified.metadata.total_duration_ms,
         });
       }
-    } catch {
-      // Fall back to legacy KB-only research
-      try {
-        const research = await api.researchKnowledgeBases({
-          query: job.task_text,
-          scopes: ["plan_job", "all"],
-          strategy: "simple",
-          consumer: { type: "worker_job", id: job.task_id },
-        });
-        if (research.context) {
-          kbContext = research.context;
-          log.info("KB research context fetched for plan job (legacy fallback)", {
-            task_id: job.task_id,
-            session_id: research.session_id,
-            chunks: research.metrics.chunks_used,
-          });
-        }
-      } catch {
-        // Fall back to simple search
-        try {
-          const kbResults = await api.searchKnowledgeBases(job.task_text, ["plan_job", "all"]);
-          if (kbResults.length > 0) {
-            kbContext = kbResults
-              .map(
-                (r) =>
-                  `[${r.kb_name}${r.metadata.section ? ` > ${r.metadata.section}` : ""}] (${r.source_file}, score: ${r.score.toFixed(2)}):\n${r.content}`,
-              )
-              .join("\n\n---\n\n");
-            log.info("KB context fetched via simple search fallback for plan job", {
-              task_id: job.task_id,
-              chunks: kbResults.length,
-            });
-          }
-        } catch {
-          // Non-fatal
-        }
-      }
     }
+
+    // Delimit retrieved text as data, as runJob does. The server wraps it already;
+    // this guards against a server that doesn't (a no-op on wrapped text).
+    if (kbContext) kbContext = wrapUntrustedContext(kbContext);
 
     // 5) Run Claude Code CLI in planning mode (read-only)
     checkLeaseAborted();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import type { MemoryConfig } from "../../api.js";
-import { getMemoryConfig, updateMemoryConfig } from "../../api.js";
+import { getMemoryConfig, resetMemoryConfig, updateMemoryConfig } from "../../api.js";
 import { css } from "../../styles/theme.js";
 import { Spinner } from "../shared/Spinner.js";
 import { WeightSliders } from "./WeightSliders.js";
@@ -56,8 +57,8 @@ export function MemoryConfigEditor() {
     setSaving(true);
     setSaveMsg(null);
     try {
-      // Save empty object to clear all overrides
-      const res = await updateMemoryConfig({});
+      // The server deletes the saved overrides and answers with the env defaults.
+      const res = await resetMemoryConfig();
       setConfig(res.config);
       setDirty(false);
       setSaveMsg("Reset to defaults.");
@@ -83,18 +84,14 @@ export function MemoryConfigEditor() {
 
       {/* Extraction */}
       <Section title="Extraction (Pipeline B)">
-        <TextField
-          label="Extraction Model"
-          value={config.extraction_model}
-          onChange={(v) => update("extraction_model", v)}
-          hint="SOS_MEMORY_MODEL"
-        />
-        <NumberField
-          label="Min Turns"
-          value={config.extraction_min_turns}
-          onChange={(v) => update("extraction_min_turns", v)}
-          hint="Minimum conversation turns before extraction"
-        />
+        {/* Memory LLM calls use the model-config role, not a setting here. */}
+        <div style={{ marginBottom: 8, fontSize: 12, color: "var(--fg3)" }}>
+          The memory model is the <code>memory</code> role on the{" "}
+          <Link to="/models" style={css.link}>
+            Models page
+          </Link>
+          .
+        </div>
         <TextField
           label="Skip Actions"
           value={config.extraction_skip_actions.join(", ")}
