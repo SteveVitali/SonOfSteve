@@ -45,8 +45,18 @@ function parseActionDef(raw: any): ActionDef {
       }
     : undefined;
 
+  // Keep owner_only only when it is a real boolean: unset (or a value like the
+  // string "false") leaves isOwnerOnlyAction to decide from the execution type,
+  // which is the safe default (AGENTS.md rule 4).
+  if (raw.owner_only !== undefined && typeof raw.owner_only !== "boolean") {
+    log.warn("Ignoring non-boolean owner_only; using the default for the execution type", {
+      value: String(raw.owner_only),
+    });
+  }
+
   return {
     enabled: raw.enabled !== false,
+    owner_only: typeof raw.owner_only === "boolean" ? raw.owner_only : undefined,
     description: raw.description || "",
     routing_hint: raw.routing_hint,
     parameters: params,

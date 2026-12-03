@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { isOwnerOnlyAction } from "../auth/chatAccess.js";
 import { generateDefaultConfig } from "./defaultConfig.js";
 import {
   getRoutingConfig,
@@ -189,5 +190,61 @@ describe("generateDefaultConfig", () => {
     for (const action of expectedActions) {
       expect(yaml).toContain(`  ${action}:`);
     }
+  });
+});
+
+describe("owner_only", () => {
+  // The flag used to be dropped when parsing, so a reply action marked
+  // owner_only: true stayed open to everyone.
+  function load(yaml: string) {
+    writeFileSync(configPath, yaml, "utf-8");
+    initRoutingConfig(configPath);
+    return getRoutingConfig();
+  }
+
+  const base = `system_prompt: "x"
+actions:
+  create_job:
+    description: Create a job
+    execution:
+      type: create_job
+`;
+
+  it("keeps owner_only: true on a reply action, and enforces it", () => {
+    const config = load(`${base}custom_actions:
+  team_faq:
+    description: Answer from a private FAQ
+    owner_only: true
+    execution:
+      type: reply
+`);
+    expect(config.custom_actions.team_faq.owner_only).toBe(true);
+    expect(isOwnerOnlyAction(config.custom_actions.team_faq)).toBe(true);
+  });
+
+  it("keeps owner_only: false on an action with side effects", () => {
+    const config = load(base.replace("    execution:", "    owner_only: false\n    execution:"));
+    expect(config.actions.create_job.owner_only).toBe(false);
+    expect(isOwnerOnlyAction(config.actions.create_job)).toBe(false);
+  });
+
+  it("leaves owner_only unset when absent, so the execution type decides", () => {
+    const config = load(base);
+    expect(config.actions.create_job.owner_only).toBeUndefined();
+    expect(isOwnerOnlyAction(config.actions.create_job)).toBe(true);
+  });
+
+  it("ignores a non-boolean owner_only and falls back to the safe default", () => {
+    const config = load(base.replace("    execution:", '    owner_only: "false"\n    execution:'));
+    expect(config.actions.create_job.owner_only).toBeUndefined();
+    expect(isOwnerOnlyAction(config.actions.create_job)).toBe(true);
+  });
+
+  it("round-trips through saveRoutingConfig", () => {
+    load(base);
+    const raw = getRoutingConfigRaw();
+    raw.actions.create_job.owner_only = false;
+    saveRoutingConfig(raw);
+    expect(getRoutingConfig().actions.create_job.owner_only).toBe(false);
   });
 });
