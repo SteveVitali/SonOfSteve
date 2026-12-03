@@ -7,6 +7,7 @@
 import type { KBSearchResult } from "../../../../shared/kbTypes.js";
 import { createLogger } from "../../../../shared/logger.js";
 import type { ReasoningResult, ResearchConfig } from "../../../../shared/researchTypes.js";
+import { wrapUntrustedContext } from "../../../../shared/untrusted.js";
 import type { StepRecorder } from "../auditLog.js";
 import type { LLMClient } from "../llmClient.js";
 
@@ -78,7 +79,12 @@ export async function runReasoner(
     return result;
   }
 
-  const chunksFormatted = formatChunksForReasoning(accumulatedChunks);
+  // Chunk text is document content, not instructions: wrap it so a document can't
+  // steer the follow-up queries.
+  const chunksFormatted = wrapUntrustedContext(
+    formatChunksForReasoning(accumulatedChunks),
+    "knowledge base documents",
+  );
 
   const userMessage = [
     `Original question: ${query}`,
