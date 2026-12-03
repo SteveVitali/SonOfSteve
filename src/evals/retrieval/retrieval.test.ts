@@ -106,6 +106,12 @@ describe("a small dataset", () => {
       if (i === 0) throw new Error("boom");
       return { ranked: ["d3"], costUsd: 0.25 };
     });
-    expect(score).toMatchObject({ recall: 0.5, ndcg: 0.5, errors: 1, costUsd: 0.25 });
+    expect(score).toMatchObject({
+      recall: 0.5,
+      ndcg: 0.5,
+      errors: 1,
+      costUsd: 0.25,
+      firstError: "boom",
+    });
   });
 });
