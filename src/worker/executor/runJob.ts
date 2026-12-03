@@ -10,7 +10,13 @@ import { EventEmitter } from "../events.js";
 import { buildCheckEnv } from "./agentSandbox.js";
 import type { CIProvider } from "./ci/ciProvider.js";
 import { createCIProvider } from "./ci/index.js";
-import { type ClaudeResult, runClaude, runClaudeFix, runClaudeReview } from "./claude.js";
+import {
+  type ClaudeResult,
+  formatThreadContext,
+  runClaude,
+  runClaudeFix,
+  runClaudeReview,
+} from "./claude.js";
 import { LeaseAbortedError, RequeueError } from "./errors.js";
 import { commitAll, getDiff, hasChanges, hasNewCommits, hasUnpushedCommits, push } from "./git.js";
 import { createPr, detectExistingPr, isPrDraft } from "./pr.js";
@@ -301,85 +307,39 @@ export async function runJob(
     if (job.slack?.channel_id && job.slack?.thread_ts) {
       try {
         const messages = await api.fetchSlackThread(job.slack.channel_id, job.slack.thread_ts);
-        if (messages.length > 0) {
-          threadContext = messages
-            // Mark messages from people who can't direct the bot (see auth/chatAccess.ts).
-            // biome-ignore lint/suspicious/noExplicitAny: dynamic type
-            .map((m: any) => `[${m.user}${m.trusted === false ? " · untrusted" : ""}]: ${m.text}`)
-            .join("\n")
-            .slice(0, 5000);
-        }
+        if (messages.length > 0) threadContext = formatThreadContext(messages);
       } catch {
         // Non-fatal
       }
     }
 
     // 4) Fetch unified context (KB + Memory) via context assembly layer.
-    //    Falls back to legacy KB-only research pipeline if unified endpoint unavailable.
     //    Opt-in (SOS_JOB_KB_CONTEXT=true): retrieved text may come from other people.
+    //    The client returns an empty context on any failure, so a failed fetch
+    //    just means no context.
     let kbContext: string | undefined;
     if (config.jobKbContext) {
-      try {
-        const scope = job.plan?.summary ? "create_job" : "agent_task";
-        const unified = await api.getUnifiedContext({
-          query: job.task_text,
-          owner: jobRequester(job) || "system",
-          scopes: [scope, "all"],
-          allowDeep: false, // Workers use fast path for latency
+      const scope = job.plan?.summary ? "create_job" : "agent_task";
+      const unified = await api.getUnifiedContext({
+        query: job.task_text,
+        owner: jobRequester(job) || "system",
+        scopes: [scope, "all"],
+        allowDeep: false, // Workers use fast path for latency
+      });
+      if (unified.context) {
+        kbContext = unified.context;
+        log.info("Unified context fetched for job", {
+          task_id: job.task_id,
+          kb_items: unified.metadata.kb_items_used,
+          memory_items: unified.metadata.memory_items_used,
+          reranker: unified.metadata.reranker_called,
+          duration_ms: unified.metadata.total_duration_ms,
         });
-        if (unified.context) {
-          kbContext = unified.context;
-          log.info("Unified context fetched for job", {
-            task_id: job.task_id,
-            kb_items: unified.metadata.kb_items_used,
-            memory_items: unified.metadata.memory_items_used,
-            reranker: unified.metadata.reranker_called,
-            duration_ms: unified.metadata.total_duration_ms,
-          });
-        }
-      } catch {
-        // Fall back to legacy KB-only research pipeline
-        try {
-          const scope = job.plan?.summary ? "create_job" : "agent_task";
-          const research = await api.researchKnowledgeBases({
-            query: job.task_text,
-            scopes: [scope, "all"],
-            strategy: "deep",
-            consumer: { type: "worker_job", id: job.task_id },
-          });
-          if (research.context) {
-            kbContext = research.context;
-            log.info("KB research context fetched for job (legacy fallback)", {
-              task_id: job.task_id,
-              session_id: research.session_id,
-              chunks: research.metrics.chunks_used,
-            });
-          }
-        } catch {
-          // Fall back to simple search
-          try {
-            const scope = job.plan?.summary ? "create_job" : "agent_task";
-            const kbResults = await api.searchKnowledgeBases(job.task_text, [scope, "all"]);
-            if (kbResults.length > 0) {
-              kbContext = kbResults
-                .map(
-                  (r) =>
-                    `[${r.kb_name}${r.metadata.section ? ` > ${r.metadata.section}` : ""}] (${r.source_file}, score: ${r.score.toFixed(2)}):\n${r.content}`,
-                )
-                .join("\n\n---\n\n");
-              log.info("KB context fetched via simple search fallback", {
-                task_id: job.task_id,
-                chunks: kbResults.length,
-              });
-            }
-          } catch {
-            // Non-fatal
-          }
-        }
       }
     }
 
-    // Delimit retrieved text as data, whichever path produced it.
+    // Delimit retrieved text as data. The server wraps it already; this guards
+    // against a server that doesn't (a no-op on wrapped text).
     if (kbContext) kbContext = wrapUntrustedContext(kbContext);
 
     // 5) Run Claude Code CLI

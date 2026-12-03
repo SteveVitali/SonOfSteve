@@ -15,7 +15,11 @@ import { memoryCapability, requireCapability } from "../api/requireCapability.js
 import type { ServerConfig } from "../config.js";
 import { getEmbeddingProvider } from "../kb/embeddings.js";
 import { countEpisodes, findEpisode, listEpisodes } from "./episodeRepo.js";
-import { loadEffectiveMemoryConfig, saveMemoryConfigOverrides } from "./memoryConfigStore.js";
+import {
+  loadEffectiveMemoryConfig,
+  resetMemoryConfigOverrides,
+  saveMemoryConfigOverrides,
+} from "./memoryConfigStore.js";
 import { addToMemoryFTS, deleteFromMemoryFTS } from "./memoryFtsStore.js";
 import { ownerIds, resolveRequestedOwner } from "./memoryOwner.js";
 import {
@@ -104,13 +108,14 @@ export function createMemoryRoutes(serverConfig: ServerConfig): Router {
     }
   });
 
-  // GET /api/web/memory/memories?type=fact|reflection&limit=50&offset=0&tag=<tag>
+  // GET /api/web/memory/memories?type=fact|reflection&limit=50&offset=0&tag=<tag>&include_invalidated=true
   router.get("/memories", async (req: Request, res: Response) => {
     try {
       const memoryType = req.query.type ? (pstr(req.query.type) as MemoryType) : undefined;
       const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const tag = req.query.tag ? pstr(req.query.tag) : undefined;
+      const includeInvalidated = req.query.include_invalidated === "true";
       const owner = ownerFor(req, res, req.query.owner);
       if (!owner) return;
 
@@ -118,6 +123,7 @@ export function createMemoryRoutes(serverConfig: ServerConfig): Router {
         owner,
         memory_type: memoryType,
         tags: tag ? [tag] : undefined,
+        include_invalidated: includeInvalidated,
         limit,
         offset,
       });
@@ -188,7 +194,9 @@ export function createMemoryRoutes(serverConfig: ServerConfig): Router {
       if (!owner) return;
       const config = await loadEffectiveMemoryConfig();
 
-      const result = await runReflection(owner, config);
+      // Manual mode: review recent episodes whether or not an earlier run saw
+      // them, so the buttons don't wait for the scheduler's quota of new ones.
+      const result = await runReflection(owner, config, { skipTimestampFilter: true });
       res.json({ result });
     } catch (err: any) {
       log.error("Reflection trigger error", { error: err.message });
@@ -375,6 +383,19 @@ export function createMemoryRoutes(serverConfig: ServerConfig): Router {
     } catch (err: any) {
       log.error("Update memory config error", { error: err.message });
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // DELETE /api/web/memory/config → drop all overrides, back to env defaults
+  router.delete("/config", async (_req: Request, res: Response) => {
+    try {
+      const config = await resetMemoryConfigOverrides();
+      await applyMemoryConfig(config);
+      res.json({ config });
+    } catch (err) {
+      const message = (err as Error).message;
+      log.error("Reset memory config error", { error: message });
+      res.status(500).json({ error: message });
     }
   });
 

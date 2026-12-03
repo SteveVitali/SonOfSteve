@@ -219,8 +219,12 @@ export function createResearchLLMClient(overrides?: Partial<LLMClientConfig>): L
 let cachedClient: LLMClient | null = null;
 
 export function getResearchLLMClient(): LLMClient {
-  if (!cachedClient) {
-    cachedClient = createResearchLLMClient();
+  // The research model can change while the server runs (the Models page saves
+  // model-config.yaml, which is also watched for edits), so rebuild the client
+  // when it no longer matches rather than keeping the first model until restart.
+  const model = getModelForRole("research");
+  if (!cachedClient || cachedClient.config.model !== model) {
+    cachedClient = createResearchLLMClient({ model });
   }
   return cachedClient;
 }
