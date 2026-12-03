@@ -55,7 +55,9 @@ interface SearchIssueItem {
  *   If the result exceeds the 1000-result cap, falls back to full sweep.
  *
  * - **Full sweep** (first-ever run, no cursor): fetches all currently-open
- *   PRs with adaptive bisection to work around the 1000-result cap.
+ *   PRs with adaptive bisection to work around the 1000-result cap. Stored
+ *   PRs still marked open that the sweep didn't return are queued for a
+ *   state refresh.
  */
 export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date): Promise<number> {
   const startTime = Date.now();
@@ -65,6 +67,7 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
 
   try {
     let prs: GitHubPrDoc[];
+    let fullSweep = !incremental;
 
     if (incremental) {
       // Incremental: only PRs updated since last run (no state filter)
@@ -76,6 +79,7 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
         // Large gap or very active org — fall back to full sweep this cycle
         log.warn("Incremental hot sync hit 1000-result cap, falling back to full sweep");
         prs = await fullOpenPrSweep(token, org, budget);
+        fullSweep = true;
       } else {
         prs = result.prs;
       }
@@ -89,17 +93,22 @@ export async function syncOpenPrs(token: string, org: string, lastRunAt?: Date):
       await upsertPrsBatch(prs, { preserveDetailFields: true });
     }
 
-    // Enrich PRs that haven't been enriched yet (detail_synced_at missing), open
-    // ones first. Closed ones are left over when the budget ran out earlier.
     const orgLower = org.toLowerCase();
-    const unenriched = await getPrsCollection()
-      .find({ org: orgLower, detail_synced_at: { $exists: false } } as any)
+    if (fullSweep) {
+      await queueOpenPrsMissingFromSweep(orgLower, prs);
+    }
+
+    // Enrich PRs whose detail is missing or out of date (see
+    // needsDetailRefresh), open ones first. Closed ones without detail are
+    // left over when the budget ran out earlier.
+    const toEnrich = await getPrsCollection()
+      .find({ org: orgLower, ...DETAIL_REFRESH_FILTER } as any)
       .sort({ state: -1, updated_at: -1 }) // "open" sorts last alphabetically
       .limit(200)
       .toArray();
     let enrichedCount = 0;
-    if (unenriched.length > 0) {
-      enrichedCount = await enrichPrDetails(token, unenriched, budget);
+    if (toEnrich.length > 0) {
+      enrichedCount = await enrichPrDetails(token, toEnrich, budget);
     }
 
     const duration = Date.now() - startTime;
@@ -140,6 +149,35 @@ async function fullOpenPrSweep(
   return result.prs;
 }
 
+/**
+ * A full sweep returns only PRs that are open now. When it replaces a capped
+ * incremental search, PRs merged or closed during the gap are in neither, and
+ * no later search returns them unless they change again, so they would stay
+ * "open" here. Clearing detail_synced_at on stored open PRs the sweep missed
+ * puts them in the enrichment queue, whose pulls.get call records their
+ * current state. The queue's 200-PR cap and budget checks spread a large
+ * backlog over later runs, and the cleared field keeps it queued until then.
+ */
+async function queueOpenPrsMissingFromSweep(orgLower: string, swept: GitHubPrDoc[]): Promise<void> {
+  const sweptIds = new Set(swept.map((pr) => pr._id));
+  const storedOpen = await getPrsCollection()
+    .find({ org: orgLower, state: "open" }, { projection: { _id: 1 } })
+    .toArray();
+  const missing = storedOpen.map((pr) => pr._id).filter((id) => !sweptIds.has(id));
+  if (missing.length === 0) return;
+
+  await getPrsCollection().updateMany(
+    { _id: { $in: missing } },
+    { $unset: { detail_synced_at: "" } },
+  );
+  await writeSyncLog(
+    "info",
+    "hot_sync",
+    `${missing.length} stored open PRs not in the open-PR sweep: queued to refresh their state`,
+    { items_fetched: missing.length },
+  );
+}
+
 // --- Chunk Backfill ---
 
 /**
@@ -147,6 +185,9 @@ async function fullOpenPrSweep(
  * 1. PRs created in [start, end)
  * 2. PRs merged in [start, end)
  * 3. PRs closed (unmerged) in [start, end)
+ *
+ * A search over the 1,000-result cap is split by date (searchPrsByDateRange).
+ * If a single day is still over the cap, the chunk is marked "partial".
  *
  * Then enriches each new/updated PR with detail (additions, deletions, reviews).
  */
@@ -187,27 +228,48 @@ export async function syncChunk(
     const endStr = toDateStr(endDateExclusive);
 
     const allPrs = new Map<string, GitHubPrDoc>();
+    // Days whose search still exceeds the 1,000-result cap, so some of
+    // their PRs could not be fetched
+    const cappedDays: string[] = [];
 
     // Step 1: PRs created in this range
-    const createdQuery = `org:${org} type:pr created:${chunkStart}..${endStr}`;
-    const created = await searchPrs(token, createdQuery, budget, "backfill");
+    const created = await searchPrsByDateRange(
+      token,
+      (range) => `org:${org} type:pr created:${range}`,
+      chunkStart,
+      endStr,
+      budget,
+    );
     for (const pr of created.prs) {
       allPrs.set(pr._id, pr);
     }
+    cappedDays.push(...created.cappedDays.map((day) => `${day} (created)`));
 
     // Step 2: PRs merged in this range
-    const mergedQuery = `org:${org} type:pr is:merged merged:${chunkStart}..${endStr}`;
-    const merged = await searchPrs(token, mergedQuery, budget, "backfill");
+    const merged = await searchPrsByDateRange(
+      token,
+      (range) => `org:${org} type:pr is:merged merged:${range}`,
+      chunkStart,
+      endStr,
+      budget,
+    );
     for (const pr of merged.prs) {
       allPrs.set(pr._id, pr);
     }
+    cappedDays.push(...merged.cappedDays.map((day) => `${day} (merged)`));
 
     // Step 3: PRs closed (unmerged) in this range
-    const closedQuery = `org:${org} type:pr is:unmerged is:closed closed:${chunkStart}..${endStr}`;
-    const closed = await searchPrs(token, closedQuery, budget, "backfill");
+    const closed = await searchPrsByDateRange(
+      token,
+      (range) => `org:${org} type:pr is:unmerged is:closed closed:${range}`,
+      chunkStart,
+      endStr,
+      budget,
+    );
     for (const pr of closed.prs) {
       allPrs.set(pr._id, pr);
     }
+    cappedDays.push(...closed.cappedDays.map((day) => `${day} (closed)`));
 
     // Tag PRs with chunk_id
     const prsArray = Array.from(allPrs.values()).map((pr) => ({
@@ -225,25 +287,37 @@ export async function syncChunk(
 
     const duration = Date.now() - startTime;
 
-    // Mark chunk complete
+    // A chunk with capped days is "partial", never "complete": the missing
+    // PRs can't be fetched by search, and retrying would hit the same cap.
+    const partial = cappedDays.length > 0;
+    const capNote = partial
+      ? `Over GitHub's 1,000-result search cap on ${cappedDays.join(", ")}; PRs beyond the first page of those days are missing`
+      : undefined;
+
     await upsertSyncChunk({
       _id: docId,
       org,
       data_type: "prs",
       chunk_start: new Date(chunkStart),
       chunk_end: new Date(chunkEnd),
-      status: "complete",
+      status: partial ? "partial" : "complete",
       pages_fetched: 0,
       total_items: prsArray.length,
       started_at: existing?.started_at || new Date(),
       completed_at: new Date(),
+      ...(capNote ? { error: capNote } : {}),
       attempt: (existing?.attempt || 0) + 1,
     });
 
+    if (partial) {
+      log.error("Backfill chunk is partial", { chunkId, org, cappedDays });
+    }
     await writeSyncLog(
-      "info",
+      partial ? "error" : "info",
       "backfill",
-      `Chunk ${chunkId} complete: ${prsArray.length} PRs, ${enriched} enriched`,
+      partial
+        ? `Chunk ${chunkId} partial: ${prsArray.length} PRs, ${enriched} enriched. ${capNote}.`
+        : `Chunk ${chunkId} complete: ${prsArray.length} PRs, ${enriched} enriched`,
       {
         chunk_id: chunkId,
         items_fetched: prsArray.length,
@@ -371,6 +445,50 @@ async function searchPrs(
   });
 
   return { prs: allPrs, hitCap };
+}
+
+/**
+ * Search an inclusive range of days (YYYY-MM-DD) for backfill. Search
+ * returns at most 1,000 results, so a capped range is split in half and each
+ * half searched again, down to single days. Days still over the cap come
+ * back in `cappedDays` with only their first page of results. A range of N
+ * days takes at most 2N - 1 searches, plus pages.
+ */
+async function searchPrsByDateRange(
+  token: string,
+  buildQuery: (range: string) => string,
+  startDay: string,
+  endDay: string,
+  budget: ReturnType<typeof getRateLimitBudget>,
+): Promise<{ prs: GitHubPrDoc[]; cappedDays: string[] }> {
+  const prs: GitHubPrDoc[] = [];
+  const cappedDays: string[] = [];
+
+  async function searchRange(start: string, end: string): Promise<void> {
+    const result = await searchPrs(token, buildQuery(`${start}..${end}`), budget, "backfill");
+    const startMs = Date.parse(start);
+    const days = Math.round((Date.parse(end) - startMs) / MS_PER_DAY) + 1;
+
+    if (!result.hitCap || days <= 1) {
+      prs.push(...result.prs);
+      if (result.hitCap) cappedDays.push(start);
+      return;
+    }
+
+    // Split into [start, mid - 1] and [mid, end]; the halves refetch what
+    // this search returned.
+    const midMs = startMs + Math.floor(days / 2) * MS_PER_DAY;
+    await writeSyncLog(
+      "info",
+      "backfill",
+      `Splitting ${start}..${end} at ${toDateStr(new Date(midMs))} (search over 1,000-result cap)`,
+    );
+    await searchRange(start, toDateStr(new Date(midMs - MS_PER_DAY)));
+    await searchRange(toDateStr(new Date(midMs)), end);
+  }
+
+  await searchRange(startDay, endDay);
+  return { prs, cappedDays };
 }
 
 /**
@@ -550,6 +668,35 @@ function parseSearchItem(item: SearchIssueItem): GitHubPrDoc | null {
 // --- Detail Enrichment ---
 
 /**
+ * Mongo filter matching needsDetailRefresh. Search upserts keep the detail
+ * fields as they were, so without the refresh clauses reviewers, reviews,
+ * comment stats, size and body would stay as first seen.
+ */
+const DETAIL_REFRESH_FILTER = {
+  $or: [
+    { detail_synced_at: { $exists: false } },
+    { state: "open", $expr: { $gt: ["$updated_at", "$detail_synced_at"] } },
+    {
+      state: { $in: ["closed", "merged"] },
+      $expr: { $gt: [{ $ifNull: ["$closed_at", "$merged_at"] }, "$detail_synced_at"] },
+    },
+  ],
+};
+
+/**
+ * Whether a PR's detail fields need fetching: never fetched, an open PR
+ * changed on GitHub since, or a PR closed since (one final refresh, after
+ * which a closed PR's detail is left alone).
+ */
+function needsDetailRefresh(pr: GitHubPrDoc): boolean {
+  if (!pr.detail_synced_at) return true;
+  const syncedMs = pr.detail_synced_at.getTime();
+  if (pr.state === "open") return pr.updated_at.getTime() > syncedMs;
+  const closedAt = pr.closed_at ?? pr.merged_at;
+  return !!closedAt && closedAt.getTime() > syncedMs;
+}
+
+/**
  * Enrich PRs with detail fields not available from search:
  * additions, deletions, head_ref, base_ref, changed_files, reviews, review requests.
  *
@@ -575,8 +722,8 @@ async function enrichPrDetails(
   }
 
   for (const pr of prs) {
-    // Skip PRs that have already been enriched
-    if (pr.detail_synced_at) {
+    // Skip PRs whose detail is still current
+    if (!needsDetailRefresh(pr)) {
       continue;
     }
 
@@ -601,6 +748,17 @@ async function enrichPrDetails(
       });
       updateBudgetFromResponse(detail as any, budget);
       budget.consumeRest(1);
+
+      // The detail is fresher than the search result, and it is the only
+      // source of state for PRs queued by queueOpenPrsMissingFromSweep.
+      pr.state = detail.data.merged_at
+        ? "merged"
+        : detail.data.state === "closed"
+          ? "closed"
+          : "open";
+      pr.merged_at = detail.data.merged_at ? new Date(detail.data.merged_at) : undefined;
+      pr.closed_at = detail.data.closed_at ? new Date(detail.data.closed_at) : undefined;
+      if (detail.data.updated_at) pr.updated_at = new Date(detail.data.updated_at);
 
       pr.additions = detail.data.additions;
       pr.deletions = detail.data.deletions;
@@ -635,13 +793,17 @@ async function enrichPrDetails(
         submitted_at: new Date(r.submitted_at || r.created_at),
       }));
 
-      // Derive review_decision from reviews
+      // Derive review_decision from reviews. Clear it otherwise, since a
+      // refresh starts from the stored doc and dismissed reviews must not
+      // leave the old decision behind.
       const approvals = pr.reviews.filter((r) => r.state === "APPROVED");
       const changesRequested = pr.reviews.filter((r) => r.state === "CHANGES_REQUESTED");
       if (changesRequested.length > 0) {
         pr.review_decision = "CHANGES_REQUESTED";
       } else if (approvals.length > 0) {
         pr.review_decision = "APPROVED";
+      } else {
+        pr.review_decision = undefined;
       }
 
       // Fetch review comments for thread stats (total, unresolved, unaddressed)
@@ -661,6 +823,13 @@ async function enrichPrDetails(
         pr: pr._id,
         error: (err as Error).message,
       });
+      // A PR that is gone (repo deleted, or no longer visible to the token)
+      // would otherwise be fetched again on every run.
+      if ((err as { status?: number }).status === 404) {
+        await getPrsCollection()
+          .updateOne({ _id: pr._id }, { $set: { detail_synced_at: new Date() } })
+          .catch(() => undefined);
+      }
     }
   }
 

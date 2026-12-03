@@ -38,6 +38,19 @@ export interface RoutedAction {
   memoryMeta?: MemoryMeta;
 }
 
+/**
+ * Fill the system prompt's `{NAME}` placeholders in one pass, leaving names not
+ * in `values` as they are. Values are inserted literally: String.replace with a
+ * string would expand `$&`, `$'` and the like inside retrieved text or job titles,
+ * copying parts of the prompt into them, and filling placeholders one at a time
+ * would let a value containing `{USER_CONTEXT}` capture the text meant for it.
+ */
+export function fillPromptPlaceholders(template: string, values: Record<string, string>): string {
+  return template.replace(/\{([A-Z_]+)\}/g, (placeholder, name: string) =>
+    Object.hasOwn(values, name) ? values[name] : placeholder,
+  );
+}
+
 /** The system prompt template and tools for a routing config. */
 export function buildRoutingPrompt(config: RoutingConfig): {
   systemPromptTemplate: string;
@@ -45,7 +58,7 @@ export function buildRoutingPrompt(config: RoutingConfig): {
 } {
   const actionsSection = buildActionsPromptSection(config);
   return {
-    systemPromptTemplate: config.system_prompt.replace("{ACTIONS}", actionsSection),
+    systemPromptTemplate: fillPromptPlaceholders(config.system_prompt, { ACTIONS: actionsSection }),
     tools: buildToolsFromConfig(config),
   };
 }
@@ -315,15 +328,15 @@ export async function routeMessage(
       ])
     : [UNTRUSTED_CONTEXT, { context: "", profile: "" }];
 
-  let systemPrompt = systemPromptTemplate.replace("{JOBS_CONTEXT}", jobsContext);
+  const placeholders: Record<string, string> = { JOBS_CONTEXT: jobsContext };
 
   // memoryResult is used later to build memoryMeta for the chat UI
   let memoryResult = { memoryContext: "", userContext: "" };
 
   // Legacy fallback: if unified context failed or template uses old placeholders
   if (!trusted) {
-    for (const ph of ["{CONTEXT}", "{KB_CONTEXT}", "{MEMORY_CONTEXT}", "{USER_CONTEXT}"]) {
-      systemPrompt = systemPrompt.replace(ph, "");
+    for (const name of ["CONTEXT", "KB_CONTEXT", "MEMORY_CONTEXT", "USER_CONTEXT"]) {
+      placeholders[name] = "";
     }
   } else if (!contextResult || !systemPromptTemplate.includes("{CONTEXT}")) {
     // Fall back to legacy independent KB + memory context
@@ -334,19 +347,22 @@ export async function routeMessage(
         userContext: "",
       })),
     ]);
-    systemPrompt = systemPrompt.replace("{KB_CONTEXT}", kbContext);
-    systemPrompt = systemPrompt.replace("{MEMORY_CONTEXT}", legacyMemory.memoryContext);
-    systemPrompt = systemPrompt.replace("{USER_CONTEXT}", legacyMemory.userContext);
+    placeholders.KB_CONTEXT = kbContext;
+    placeholders.MEMORY_CONTEXT = legacyMemory.memoryContext;
+    placeholders.USER_CONTEXT = legacyMemory.userContext;
+    // A {CONTEXT} template lands here when assembly failed: leave it empty, not literal.
+    placeholders.CONTEXT = "";
     memoryResult = legacyMemory;
   } else {
     // Unified path — single {CONTEXT} + {USER_CONTEXT}
-    systemPrompt = systemPrompt.replace("{CONTEXT}", contextResult.context);
-    systemPrompt = systemPrompt.replace("{USER_CONTEXT}", contextResult.profile);
+    placeholders.CONTEXT = contextResult.context;
+    placeholders.USER_CONTEXT = contextResult.profile;
     // Also replace legacy placeholders with empty strings in case template has both
-    systemPrompt = systemPrompt.replace("{KB_CONTEXT}", "");
-    systemPrompt = systemPrompt.replace("{MEMORY_CONTEXT}", "");
+    placeholders.KB_CONTEXT = "";
+    placeholders.MEMORY_CONTEXT = "";
     memoryResult = { memoryContext: contextResult.context, userContext: contextResult.profile };
   }
+  const systemPrompt = fillPromptPlaceholders(systemPromptTemplate, placeholders);
   const activeModel = model || currentModel();
 
   const messages = buildRoutingMessages(
