@@ -452,7 +452,7 @@ son-of-steve/
 │   │   ├── routing/
 │   │   │   ├── routingConfig.ts    # Load, save, reload, watch routing-config.yaml
 │   │   │   ├── routingTypes.ts     # TypeScript interfaces for YAML config schema (14 execution types)
-│   │   │   ├── defaultConfig.ts    # Default routing-config.yaml generation
+│   │   │   ├── defaultConfig.ts    # Reads routing-config.default.yaml
 │   │   │   ├── executors.ts        # Action execution dispatch (14 handlers, one per execution type)
 │   │   │   ├── availability.ts     # Hides actions whose module is off
 │   │   │   ├── toolBuilder.ts      # Build LLM tool definitions + prompt sections from YAML actions
@@ -631,7 +631,7 @@ son-of-steve/
 ├── .env.example
 ├── .gitignore
 ├── repo-registry.example.yaml
-├── routing-config.yaml    # YAML-driven LLM action routing (auto-generated if missing)
+├── routing-config.default.yaml    # YAML-driven LLM action routing (copied to routing-config.yaml on first start)
 └── README.md
 ```
 

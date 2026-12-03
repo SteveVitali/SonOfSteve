@@ -106,7 +106,9 @@ async function main() {
   const file = loadCases(path.join(here, "cases.yaml"));
   const cases = file.cases.filter((c) => !values.only || c.id.includes(values.only));
   const config = withAvailableActions(
-    parseYaml(readFileSync(path.join(root, "routing-config.yaml"), "utf-8")) as RoutingConfig,
+    parseYaml(
+      readFileSync(path.join(root, "routing-config.default.yaml"), "utf-8"),
+    ) as RoutingConfig,
     ALL_ON,
   );
   const requests = cases.map((c) => ({ c, request: buildRequest(c, config, file.jobs_context) }));
