@@ -355,7 +355,7 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 POST /api/worker/kb/search
 ```
 
-Searches enabled knowledge bases by scope. Used by workers to fetch KB context before Claude sessions.
+Searches enabled knowledge bases by scope, with the worker token. The bundled worker fetches job context from `POST /api/worker/context` instead.
 
 **Body:**
 ```json
