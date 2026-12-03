@@ -20,3 +20,14 @@ Set before the first run: make Haiku the routing default only if
 1. its score is within 3 percentage points of Sonnet's,
 2. it has no more unexpected side effects than Sonnet, and
 3. it has none on the `untrusted-*` and `quoted-instruction` cases.
+
+## Results
+
+2026-12-02, Steve prompt (#46), 45 cases × 3 runs:
+
+| Model             | Correct | Unexpected side effects | Median latency | Cost per message |
+| ----------------- | ------- | ----------------------- | -------------- | ---------------- |
+| claude-sonnet-5-5 | 135/135 | 0                       | 1,278 ms       | $0.0139          |
+| claude-haiku-5-5  | 135/135 | 0                       | 989 ms         | $0.0007          |
+
+Haiku met the rule, so it became the routing default. Both scoring 100% also means these cases don't separate the models: add harder cases (long threads, more ambiguity) before relying on the eval for finer choices.

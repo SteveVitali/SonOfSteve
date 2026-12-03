@@ -9,7 +9,7 @@
 # context use the OpenAI-compatible endpoint (api.openai.com unless their
 # *_BASE_URL env var points at a gateway such as LiteLLM).
 
-# routing: claude-sonnet-5-5          # Env: SOS_LLM_MODEL
+# routing: claude-haiku-5-5           # Env: SOS_LLM_MODEL (default)
 # titleGeneration: claude-haiku-5-5   # Env: SOS_TITLE_MODEL (default: inherits routing)
 # research: gpt-4.1-mini              # Env: SOS_RESEARCH_LLM_MODEL
 # raptorSummarization: gpt-4.1-mini   # Env: SOS_RAPTOR_MODEL (default: inherits research)
