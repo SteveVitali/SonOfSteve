@@ -212,7 +212,7 @@ describe("synthesizeForUser", () => {
     expect(userMsg.content).toContain("Deep reasoning about the topic");
   });
 
-  it("falls back to raw chunk dump when LLM fails", async () => {
+  it("rejects when the LLM fails instead of returning the raw chunks", async () => {
     const config = makeConfig();
     const llm = makeMockLLM();
     vi.mocked(llm.chat).mockRejectedValue(new Error("API timeout"));
@@ -221,11 +221,7 @@ describe("synthesizeForUser", () => {
       makeChunk({ content: "Chunk B content" }),
     ];
 
-    const result = await synthesizeForUser("test", chunks, "", config, llm);
-
-    expect(result.answer).toContain("[1] Chunk A content");
-    expect(result.answer).toContain("[2] Chunk B content");
-    expect(result.chunks_used).toHaveLength(2);
+    await expect(synthesizeForUser("test", chunks, "", config, llm)).rejects.toThrow("API timeout");
   });
 
   it("respects max_chunks_per_query limit", async () => {

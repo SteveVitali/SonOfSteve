@@ -97,7 +97,8 @@ function buildSynthesisUserPrompt(
 /**
  * Synthesize a user-facing answer by calling the research LLM.
  * Used by the kb_search executor to produce a coherent response instead
- * of returning raw chunks.
+ * of returning raw chunks. Throws if the LLM call fails: there is no fallback
+ * to the chunks themselves, because raw document text must not reach chat.
  */
 export async function synthesizeForUser(
   query: string,
@@ -114,33 +115,24 @@ export async function synthesizeForUser(
 
   const userMessage = buildSynthesisUserPrompt(query, topChunks, reasoningTrace);
 
-  try {
-    const response = await llm.chat(
-      [
-        { role: "system", content: SYNTHESIS_SYSTEM_PROMPT },
-        { role: "user", content: userMessage },
-      ],
-      { max_tokens: 2048 },
-    );
+  const response = await llm.chat(
+    [
+      { role: "system", content: SYNTHESIS_SYSTEM_PROMPT },
+      { role: "user", content: userMessage },
+    ],
+    { max_tokens: 2048 },
+  );
 
-    log.info("User-facing synthesis complete", {
-      chunks_used: topChunks.length,
-      answer_length: response.content.length,
-      duration_ms: response.duration_ms,
-    });
+  log.info("User-facing synthesis complete", {
+    chunks_used: topChunks.length,
+    answer_length: response.content.length,
+    duration_ms: response.duration_ms,
+  });
 
-    return {
-      answer: response.content,
-      chunks_used: topChunks,
-    };
-  } catch (err) {
-    log.warn("LLM synthesis failed, falling back to raw context", {
-      error: (err as Error).message,
-    });
-    // Graceful fallback: return raw chunk dump
-    const fallback = topChunks.map((c, i) => `[${i + 1}] ${c.content}`).join("\n\n");
-    return { answer: fallback, chunks_used: topChunks };
-  }
+  return {
+    answer: response.content,
+    chunks_used: topChunks,
+  };
 }
 
 // ─── Raw Context Builder (for system prompt injection) ───────
