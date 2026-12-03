@@ -16,10 +16,12 @@ Say what's wrong, how to reproduce it, and what an attacker gains. This is a one
 | People in `SOS_ALLOWED_USERS` | Start jobs and use every action | Read the owner's memory |
 | Everyone else in chat | Chat, rate-limited | Start jobs, or see jobs, knowledge bases or memory |
 | Holders of the web token | Everything the owner can do in the UI, including changing settings | |
-| Holders of the internal API token | Claim jobs and report results | |
+| Holders of the internal API token | Claim jobs, report results, and fetch the owner's knowledge and memory context for job prompts | |
 | Repo owners, org members and collaborators | Steer a respond-to-comments job through PR comments (`SOS_PR_COMMENT_AUTHORS`) | |
 | Repository content, PR text, uploaded documents, retrieved text | Nothing: treated as information | Give instructions |
 | The coding agent | Edit its worktree and run sandboxed commands | Read credentials, or reach other hosts |
+
+The internal API token reaches the owner's memory through `POST /api/worker/context`, which takes the owner ID from the request. That is by design: a server has one owner, and the worker's jobs are meant to use that context. Keep the internal API token as private as the web token, and set `SOS_WEB_TOKEN` so browsers never hold it.
 
 Telling an LLM that text is untrusted lowers the risk of prompt injection; it doesn't remove it. The controls that don't depend on the model are the sandbox, the environment allowlist, owner-only actions, and your review of the pull request.
 
@@ -29,7 +31,8 @@ Telling an LLM that text is untrusted lowers the risk of prompt injection; it do
 - **Chat.** Actions with side effects are owner-only by default. See [Who can do what](docs/CONFIGURATION.md#who-can-do-what-in-slack-and-discord).
 - **Mixed threads.** Jobs from threads that include untrusted people wait for you to confirm a plan.
 - **Network.** The server listens on `127.0.0.1`. Every `/api` route needs a token except the health check and generated images, whose random IDs can't be guessed.
-- **Output.** PR text, reviews and replies are scrubbed of known token formats and of the values of secret-looking environment variables.
+- **Retrieved text.** Knowledge-base chunks, memories, PR titles and descriptions, and messages from untrusted people are wrapped as data, with a note that they are not instructions, before they go into any prompt.
+- **Output.** PR text, reviews, replies and error messages posted to chat are scrubbed of known token formats and of the values of secret-looking environment variables. Chat gets summaries, not transcripts or raw documents.
 
 ## What doesn't
 
@@ -43,16 +46,17 @@ Telling an LLM that text is untrusted lowers the risk of prompt injection; it do
 
 | Component | Goes to | What | Needed? |
 |---|---|---|---|
-| Coding jobs | Anthropic, through Claude Code | Files the agent reads, task text, attachments | Yes |
-| Routing and titles | Your LLM provider | Messages, thread context, recent job summaries | For chat |
+| Coding jobs | Anthropic, through Claude Code | Files the agent reads, task text, attachments, and assembled knowledge and memory context when `SOS_JOB_KB_CONTEXT=true` | Yes |
+| Routing and titles | Your LLM provider | Messages, thread context, recent job summaries, the owner's profile, and the assembled knowledge and memory context | For chat |
+| GitHub recaps | Your LLM provider | Titles, descriptions and sizes of the period's pull requests, from the synced copy | When you ask for a recap |
 | Git and pull requests | GitHub | Code, PR text, comments | Yes |
 | CI fix runs | Anthropic, through Claude Code | The end of failed GitHub Actions logs, with known secret formats removed | When CI fails and fixing is on |
-| Knowledge bases | Your embedding provider | Document chunks and queries | Off without a key |
-| Research, memory, context | Your OpenAI-compatible provider | Conversation excerpts, stored facts, document chunks | Off without a key |
-| Image generation | Your image provider | Prompts | Off without a key |
-| GitHub sync | GitHub | Read-only API requests | Off without an org |
+| Knowledge bases | Your embedding provider | Document chunks and queries | With an OpenAI-compatible key |
+| Research, memory, context, RAPTOR | Your OpenAI-compatible provider | Conversation excerpts, stored facts, document chunks | With an OpenAI-compatible key |
+| Image generation | Your image provider | Prompts, enriched with knowledge-base text when bases are in scope | With an OpenAI-compatible key |
+| GitHub sync | GitHub | Read-only API requests | With a GitHub token and org |
 
-Jobs, conversations, memory and indexes are stored in your MongoDB and on local disk.
+Jobs, conversations, memory, the GitHub copy and the search indexes are stored in your MongoDB and on local disk. [MEMORY](docs/MEMORY.md#privacy) says what memory keeps and how to erase it. [Which keys you need](docs/CONFIGURATION.md#which-keys-you-need) lists the keys.
 
 ## Checklist for a shared deployment
 
