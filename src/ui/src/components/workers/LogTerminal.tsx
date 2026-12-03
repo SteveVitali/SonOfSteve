@@ -49,13 +49,17 @@ export function LogTerminal({ workerId, height = 400 }: LogTerminalProps) {
 
     setLines([]);
 
-    const unsub = subscribeWorkerLogs(workerId, (logLine) => {
-      setLines((prev) => {
-        const next = [...prev, logLine];
-        if (next.length > 2000) return next.slice(-1500);
-        return next;
-      });
-    });
+    const unsub = subscribeWorkerLogs(
+      workerId,
+      (logLine) => {
+        setLines((prev) => {
+          const next = [...prev, logLine];
+          if (next.length > 2000) return next.slice(-1500);
+          return next;
+        });
+      },
+      () => setLines([]),
+    );
 
     unsubRef.current = unsub;
     return () => unsub();

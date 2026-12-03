@@ -19,7 +19,7 @@ Tests don't need any of this: they start their own in-memory MongoDB and never c
 ## Before you open a pull request
 
 ```bash
-npm run check              # Biome: lint and formatting (check:fix to apply)
+npm run check              # Biome: lint, formatting and the warning budget (check:fix to apply)
 npm run typecheck
 npm test
 npm run build
