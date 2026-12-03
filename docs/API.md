@@ -781,7 +781,7 @@ GET /api/web/chats/:id
 POST /api/web/chats/:id/messages
 ```
 
-Sends a user message and returns the LLM-routed reply. May trigger job creation, status checks, etc.
+Sends a user message and returns Steve's LLM-routed reply. May trigger job creation, status checks, etc.
 
 **Body:** `{ "text": "fix the auth bug in my-api" }`
 

@@ -201,7 +201,7 @@ export function MemoryBrowser({ onNavigateEpisode, initialQuery }: MemoryBrowser
         <div style={{ padding: 40, textAlign: "center", color: "var(--fg3)" }}>
           {isSearchMode
             ? "No memories match your query. Try broader terms or adjust filters."
-            : "No memories yet. Facts will be extracted automatically as you use chat, Slack, or Discord."}
+            : "No memories yet. Facts will be extracted automatically as you interact with Steve via chat, Slack, or Discord."}
         </div>
       ) : (
         <>

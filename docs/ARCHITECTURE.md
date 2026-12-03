@@ -287,7 +287,7 @@ routing-config.yaml
 ### Config Structure
 
 ```yaml
-system_prompt: "You are the assistant for Son of Steve..."  # LLM system prompt
+system_prompt: "You are Steve, a senior staff engineer..."  # LLM system prompt
 model: "claude-opus-4.5"                                   # optional model override
 
 actions:

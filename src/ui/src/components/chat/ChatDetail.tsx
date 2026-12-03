@@ -49,7 +49,7 @@ function MessageBubble({ msg }: { msg: ConversationMessage }) {
             </div>
           </div>
           <div style={{ fontSize: 11, color: "var(--fg3)", marginTop: 3, paddingLeft: 4 }}>
-            Son of Steve ·{" "}
+            Steve ·{" "}
             {new Date(msg.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </div>
         </div>
@@ -180,7 +180,7 @@ function MessageBubble({ msg }: { msg: ConversationMessage }) {
             paddingRight: isUser ? 4 : 0,
           }}
         >
-          {isUser ? "" : "Son of Steve · "}
+          {isUser ? "" : "Steve · "}
           {new Date(msg.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </div>
       </div>
@@ -517,7 +517,7 @@ export function ChatDetail() {
                 color: "var(--fg3)",
               }}
             >
-              Thinking…
+              Steve is thinking…
             </div>
           </div>
         )}

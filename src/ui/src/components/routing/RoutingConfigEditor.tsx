@@ -236,8 +236,8 @@ export function RoutingConfigEditor() {
           <div style={{ ...css.card, marginBottom: 20 }}>
             <div style={css.sectionTitle}>System Prompt</div>
             <p style={{ fontSize: 12, color: "var(--fg3)", marginBottom: 8 }}>
-              Persona, guidelines, and routing instructions. Use {"{JOBS_CONTEXT}"} for recent jobs
-              context and {"{ACTIONS}"} for auto-generated action list.
+              Steve's personality, guidelines, and routing instructions. Use {"{JOBS_CONTEXT}"} for
+              recent jobs context and {"{ACTIONS}"} for auto-generated action list.
             </p>
             <textarea
               style={{ ...css.textarea, minHeight: 200, fontSize: 13 }}

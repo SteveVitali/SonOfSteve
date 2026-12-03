@@ -22,7 +22,7 @@ Click your name in Slack → "Profile" → "⋯" → "Copy member ID". Set it as
 
 ## LLM-Powered Message Routing
 
-An LLM provider is required for the bot to act on mentions: every @-mention is routed through an LLM that classifies intent before acting:
+An LLM provider is required for the bot to act on mentions: every @-mention is routed through an LLM ("Steve" — a snarky staff engineer persona) that classifies intent before acting:
 
 | Intent | Example | What happens |
 |--------|---------|--------------|

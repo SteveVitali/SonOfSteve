@@ -71,7 +71,7 @@ export function createChatRoutes(config: ServerConfig): Router {
     }
   });
 
-  // POST /api/web/chats/:id/messages — send a message and get the reply
+  // POST /api/web/chats/:id/messages — send a message and get Steve's reply
   router.post("/:id/messages", async (req: Request, res: Response) => {
     try {
       const conversation = await findConversation(pstr(req.params.id));
