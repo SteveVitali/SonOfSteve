@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { setSlackPoster } from "../jobs/jobService.js";
 import { closeMongo, connectMongo, getJobsCollection } from "../mongo.js";
 import { generateDefaultConfig } from "../routing/defaultConfig.js";
@@ -315,6 +316,57 @@ describe("executeCommand", () => {
         { ...ctx, trusted: false },
       );
       expect(result.actionTaken).toBe("owner_only: denied");
+    });
+
+    describe("owner_only in the routing config", () => {
+      const dir = mkdtempSync(join(tmpdir(), "sos-owner-only-"));
+
+      beforeAll(() => {
+        const data = parseYaml(generateDefaultConfig());
+        data.actions.list_jobs.owner_only = false;
+        data.actions.create_job.owner_only = false;
+        data.custom_actions = {
+          team_faq: {
+            description: "Answer from a private FAQ",
+            owner_only: true,
+            execution: { type: "reply" },
+          },
+        };
+        const configPath = join(dir, "routing-config.yaml");
+        writeFileSync(configPath, stringifyYaml(data), "utf-8");
+        initRoutingConfig(configPath);
+      });
+
+      afterAll(() => {
+        const configPath = join(dir, "default.yaml");
+        writeFileSync(configPath, generateDefaultConfig(), "utf-8");
+        initRoutingConfig(configPath);
+      });
+
+      it("owner_only: false opens a read-only action to non-owners", async () => {
+        const result = await executeCommand(
+          { command: "list_jobs", args: {}, reply: "" },
+          nonOwnerCtx,
+        );
+        expect(result.actionTaken).not.toBe("owner_only: denied");
+      });
+
+      it("owner_only: false can't open an execution type with side effects", async () => {
+        const result = await executeCommand(
+          { command: "create_job", args: { task_text: "nope" }, reply: "" },
+          { ...nonOwnerCtx, eventId: "evt_owner_only_backstop" },
+        );
+        expect(result.actionTaken).toBe("owner_only: denied");
+      });
+
+      it("owner_only: true closes a reply action to non-owners", async () => {
+        const result = await executeCommand(
+          { command: "team_faq", args: {}, reply: "secret" },
+          nonOwnerCtx,
+        );
+        expect(result.actionTaken).toBe("owner_only: denied");
+        expect(result.reply).not.toContain("secret");
+      });
     });
   });
 });
