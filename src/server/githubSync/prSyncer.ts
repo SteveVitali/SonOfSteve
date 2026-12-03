@@ -149,6 +149,9 @@ async function fullOpenPrSweep(
  * 2. PRs merged in [start, end)
  * 3. PRs closed (unmerged) in [start, end)
  *
+ * A search over the 1,000-result cap is split by date (searchPrsByDateRange).
+ * If a single day is still over the cap, the chunk is marked "partial".
+ *
  * Then enriches each new/updated PR with detail (additions, deletions, reviews).
  */
 export async function syncChunk(
@@ -188,27 +191,48 @@ export async function syncChunk(
     const endStr = toDateStr(endDateExclusive);
 
     const allPrs = new Map<string, GitHubPrDoc>();
+    // Days whose search still exceeds the 1,000-result cap, so some of
+    // their PRs could not be fetched
+    const cappedDays: string[] = [];
 
     // Step 1: PRs created in this range
-    const createdQuery = `org:${org} type:pr created:${chunkStart}..${endStr}`;
-    const created = await searchPrs(token, createdQuery, budget, "backfill");
+    const created = await searchPrsByDateRange(
+      token,
+      (range) => `org:${org} type:pr created:${range}`,
+      chunkStart,
+      endStr,
+      budget,
+    );
     for (const pr of created.prs) {
       allPrs.set(pr._id, pr);
     }
+    cappedDays.push(...created.cappedDays.map((day) => `${day} (created)`));
 
     // Step 2: PRs merged in this range
-    const mergedQuery = `org:${org} type:pr is:merged merged:${chunkStart}..${endStr}`;
-    const merged = await searchPrs(token, mergedQuery, budget, "backfill");
+    const merged = await searchPrsByDateRange(
+      token,
+      (range) => `org:${org} type:pr is:merged merged:${range}`,
+      chunkStart,
+      endStr,
+      budget,
+    );
     for (const pr of merged.prs) {
       allPrs.set(pr._id, pr);
     }
+    cappedDays.push(...merged.cappedDays.map((day) => `${day} (merged)`));
 
     // Step 3: PRs closed (unmerged) in this range
-    const closedQuery = `org:${org} type:pr is:unmerged is:closed closed:${chunkStart}..${endStr}`;
-    const closed = await searchPrs(token, closedQuery, budget, "backfill");
+    const closed = await searchPrsByDateRange(
+      token,
+      (range) => `org:${org} type:pr is:unmerged is:closed closed:${range}`,
+      chunkStart,
+      endStr,
+      budget,
+    );
     for (const pr of closed.prs) {
       allPrs.set(pr._id, pr);
     }
+    cappedDays.push(...closed.cappedDays.map((day) => `${day} (closed)`));
 
     // Tag PRs with chunk_id
     const prsArray = Array.from(allPrs.values()).map((pr) => ({
@@ -226,25 +250,37 @@ export async function syncChunk(
 
     const duration = Date.now() - startTime;
 
-    // Mark chunk complete
+    // A chunk with capped days is "partial", never "complete": the missing
+    // PRs can't be fetched by search, and retrying would hit the same cap.
+    const partial = cappedDays.length > 0;
+    const capNote = partial
+      ? `Over GitHub's 1,000-result search cap on ${cappedDays.join(", ")}; PRs beyond the first page of those days are missing`
+      : undefined;
+
     await upsertSyncChunk({
       _id: docId,
       org,
       data_type: "prs",
       chunk_start: new Date(chunkStart),
       chunk_end: new Date(chunkEnd),
-      status: "complete",
+      status: partial ? "partial" : "complete",
       pages_fetched: 0,
       total_items: prsArray.length,
       started_at: existing?.started_at || new Date(),
       completed_at: new Date(),
+      ...(capNote ? { error: capNote } : {}),
       attempt: (existing?.attempt || 0) + 1,
     });
 
+    if (partial) {
+      log.error("Backfill chunk is partial", { chunkId, org, cappedDays });
+    }
     await writeSyncLog(
-      "info",
+      partial ? "error" : "info",
       "backfill",
-      `Chunk ${chunkId} complete: ${prsArray.length} PRs, ${enriched} enriched`,
+      partial
+        ? `Chunk ${chunkId} partial: ${prsArray.length} PRs, ${enriched} enriched. ${capNote}.`
+        : `Chunk ${chunkId} complete: ${prsArray.length} PRs, ${enriched} enriched`,
       {
         chunk_id: chunkId,
         items_fetched: prsArray.length,
@@ -372,6 +408,50 @@ async function searchPrs(
   });
 
   return { prs: allPrs, hitCap };
+}
+
+/**
+ * Search an inclusive range of days (YYYY-MM-DD) for backfill. Search
+ * returns at most 1,000 results, so a capped range is split in half and each
+ * half searched again, down to single days. Days still over the cap come
+ * back in `cappedDays` with only their first page of results. A range of N
+ * days takes at most 2N - 1 searches, plus pages.
+ */
+async function searchPrsByDateRange(
+  token: string,
+  buildQuery: (range: string) => string,
+  startDay: string,
+  endDay: string,
+  budget: ReturnType<typeof getRateLimitBudget>,
+): Promise<{ prs: GitHubPrDoc[]; cappedDays: string[] }> {
+  const prs: GitHubPrDoc[] = [];
+  const cappedDays: string[] = [];
+
+  async function searchRange(start: string, end: string): Promise<void> {
+    const result = await searchPrs(token, buildQuery(`${start}..${end}`), budget, "backfill");
+    const startMs = Date.parse(start);
+    const days = Math.round((Date.parse(end) - startMs) / MS_PER_DAY) + 1;
+
+    if (!result.hitCap || days <= 1) {
+      prs.push(...result.prs);
+      if (result.hitCap) cappedDays.push(start);
+      return;
+    }
+
+    // Split into [start, mid - 1] and [mid, end]; the halves refetch what
+    // this search returned.
+    const midMs = startMs + Math.floor(days / 2) * MS_PER_DAY;
+    await writeSyncLog(
+      "info",
+      "backfill",
+      `Splitting ${start}..${end} at ${toDateStr(new Date(midMs))} (search over 1,000-result cap)`,
+    );
+    await searchRange(start, toDateStr(new Date(midMs - MS_PER_DAY)));
+    await searchRange(toDateStr(new Date(midMs)), end);
+  }
+
+  await searchRange(startDay, endDay);
+  return { prs, cappedDays };
 }
 
 /**

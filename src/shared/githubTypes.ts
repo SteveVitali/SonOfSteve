@@ -86,7 +86,11 @@ export interface GitHubContribution {
   synced_at: Date;
 }
 
-export type SyncChunkStatus = "pending" | "in_progress" | "complete" | "failed";
+/**
+ * "partial": fetched, but some days exceeded GitHub's 1,000-result search cap,
+ * so PRs are missing. Not retried, since the same searches would hit the cap.
+ */
+export type SyncChunkStatus = "pending" | "in_progress" | "complete" | "partial" | "failed";
 
 export interface GitHubSyncChunk {
   _id: string; // "prs:octo-org:2025-07-07..2025-08-04"

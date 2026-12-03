@@ -49,8 +49,8 @@ vi.mock("./githubConfig.js", () => ({
   resolveGitHubConfig: vi.fn().mockResolvedValue({ username: "me" }),
 }));
 
-import { getPrsCollection } from "./githubRepo.js";
-import { syncOpenPrs } from "./prSyncer.js";
+import { getPrsCollection, getSyncChunk } from "./githubRepo.js";
+import { syncChunk, syncOpenPrs } from "./prSyncer.js";
 
 const ORG = "acme";
 const T0 = Date.parse("2025-06-01T00:00:00Z");
@@ -76,6 +76,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.collection("github_prs").deleteMany({});
+  await db.collection("github_sync_chunks").deleteMany({});
   gh.prs.clear();
   vi.clearAllMocks();
   gh.pullsGet.mockImplementation(
@@ -208,5 +209,75 @@ describe("syncOpenPrs detail refresh", () => {
     gh.pullsGet.mockClear();
     await syncOpenPrs("token", ORG, at(1));
     expect(gh.pullsGet).not.toHaveBeenCalled();
+  });
+});
+
+describe("syncChunk search cap", () => {
+  /** One PR created (and still open) on each given day. */
+  function prsCreatedOn(days: string[]): FakePr[] {
+    return days.map((day, i) => ({
+      repo: `${ORG}/app`,
+      number: 100 + i,
+      state: "open",
+      created_at: `${day}T12:00:00Z`,
+      updated_at: `${day}T12:00:00Z`,
+    }));
+  }
+
+  /**
+   * Answer `created:` searches from `prs`, reporting a total over the cap
+   * when `isCapped` says so for the range. Merged and closed searches
+   * return nothing.
+   */
+  function answerSearches(prs: FakePr[], isCapped: (start: string, end: string) => boolean) {
+    for (const pr of prs) gh.prs.set(`${pr.repo}#${pr.number}`, pr);
+    gh.search.mockImplementation(async ({ q }: { q: string }) => {
+      const match = q.match(/ created:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
+      if (!match) return searchResponse([]);
+      const [, start, end] = match;
+      const inRange = prs.filter((pr) => {
+        const day = pr.created_at.slice(0, 10);
+        return day >= start && day <= end;
+      });
+      return isCapped(start, end) ? searchResponse(inRange, 1500) : searchResponse(inRange);
+    });
+  }
+
+  const createdRanges = () =>
+    gh.search.mock.calls
+      .map((call) => (call[0] as { q: string }).q.match(/ created:(\S+)$/)?.[1])
+      .filter(Boolean);
+
+  it("splits a capped date range and marks the chunk complete once every half fits", async () => {
+    const prs = prsCreatedOn(["2024-01-03", "2024-01-20"]);
+    // Only the whole 28-day range is over the cap.
+    answerSearches(prs, (start, end) => start === "2024-01-01" && end === "2024-01-28");
+
+    await syncChunk("token", ORG, "2024-01-01", "2024-01-29");
+
+    expect(createdRanges()).toEqual([
+      "2024-01-01..2024-01-28",
+      "2024-01-01..2024-01-14",
+      "2024-01-15..2024-01-28",
+    ]);
+    expect(await getPrsCollection().countDocuments({ org: ORG })).toBe(2);
+    const chunk = await getSyncChunk(`prs:${ORG}:2024-01-01..2024-01-29`);
+    expect(chunk?.status).toBe("complete");
+    expect(chunk?.total_items).toBe(2);
+  });
+
+  it("marks the chunk partial, not complete, when a single day is over the cap", async () => {
+    const prs = prsCreatedOn(["2024-01-03", "2024-01-10", "2024-01-20"]);
+    // Any range containing Jan 10 is over the cap, down to the day itself.
+    answerSearches(prs, (start, end) => start <= "2024-01-10" && end >= "2024-01-10");
+
+    await syncChunk("token", ORG, "2024-01-01", "2024-01-29");
+
+    expect(createdRanges()).toContain("2024-01-10..2024-01-10");
+    // Everything outside the capped day is still fetched.
+    expect(await getPrsCollection().countDocuments({ org: ORG })).toBe(3);
+    const chunk = await getSyncChunk(`prs:${ORG}:2024-01-01..2024-01-29`);
+    expect(chunk?.status).toBe("partial");
+    expect(chunk?.error).toContain("2024-01-10 (created)");
   });
 });
