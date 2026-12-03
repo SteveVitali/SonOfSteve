@@ -285,6 +285,21 @@ describe("executeResearch", () => {
     expect(result.reply).toContain("⚠️ Oops: timeout");
   });
 
+  it("posts a redacted, one-line, capped error, not the provider's raw response", async () => {
+    vi.stubEnv("SOS_RESEARCH_LLM_API_KEY", "sk-research-secret-value-123");
+    const body = `{"error": {"message": "bad key sk-research-secret-value-123"}}\n${"x".repeat(1_000)}`;
+    mockResearch.mockRejectedValue(new Error(`Research LLM API error 401: ${body}`));
+
+    for (const execDef of [baseExecDef, { ...baseExecDef, reply_error: "⚠️ Oops: {{error}}" }]) {
+      const result = await executeResearch(makeAction({ query: "test" }), makeCtx(), execDef);
+      expect(result.reply).toContain("Research LLM API error 401");
+      expect(result.reply).not.toContain("sk-research-secret-value-123");
+      expect(result.reply).not.toContain("\n");
+      expect(result.reply.length).toBeLessThan(400);
+    }
+    vi.unstubAllEnvs();
+  });
+
   it("does not prepend 'On it.' in error replies", async () => {
     mockResearch.mockRejectedValue(new Error("boom"));
 
