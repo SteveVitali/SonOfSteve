@@ -5,6 +5,7 @@
 
 import { v4 as uuidv4 } from "uuid";
 import { createLogger } from "../../../shared/logger.js";
+import { getModelForRole } from "../../../shared/modelConfig.js";
 import type { RaptorConfig, RaptorStatus } from "../../../shared/researchTypes.js";
 import { getEmbeddingProvider } from "../embeddings.js";
 import { createResearchLLMClient } from "../research/llmClient.js";
@@ -27,6 +28,13 @@ const DEFAULT_RAPTOR_CONFIG: RaptorConfig = {
   summary_model: "",
   max_summary_input_tokens: 4000,
 };
+
+/**
+ * Bumped each time a KB's summaries are discarded because documents were
+ * removed. A build compares it with the value it started with to tell whether
+ * the chunks it loaded include removed text.
+ */
+const summaryGenerations = new Map<string, number>();
 
 /**
  * Load all records at a given level from a KB's vector store, with the
@@ -70,6 +78,17 @@ export async function buildRaptorTree(
     return existing;
   }
 
+  // Taken before any chunks are loaded. If a document is removed during the
+  // build, this build's summaries may quote it: delete what it wrote (its own
+  // write can land after the removal's delete) and stop. The removal has
+  // already scheduled a fresh build.
+  const generation = summaryGenerations.get(kbId) ?? 0;
+  const stopIfDocumentsRemoved = async (): Promise<void> => {
+    if ((summaryGenerations.get(kbId) ?? 0) === generation) return;
+    await deleteKBSummaries(kbId);
+    throw new Error("Documents were removed during the build; a new build is scheduled");
+  };
+
   // Mark build as in-progress with initial progress info
   await saveRaptorStatus(kbId, {
     built: existing?.built ?? false,
@@ -88,9 +107,11 @@ export async function buildRaptorTree(
 
   try {
     const embeddingProvider = getEmbeddingProvider();
-    const llm = createResearchLLMClient(
-      config.summary_model ? { model: config.summary_model } : undefined,
-    );
+    // A per-build summary_model wins; otherwise the raptorSummarization role
+    // (SOS_RAPTOR_MODEL), which inherits the research model when unset.
+    const llm = createResearchLLMClient({
+      model: config.summary_model || getModelForRole("raptorSummarization"),
+    });
 
     const nodesPerLevel: Record<number, number> = {};
     let currentLevel = 0;
@@ -203,6 +224,8 @@ export async function buildRaptorTree(
           { maxInputTokens: config.max_summary_input_tokens },
         );
 
+        // Each summary is an LLM call: don't keep paying for a doomed build.
+        await stopIfDocumentsRemoved();
         clustersCompleted++;
 
         // Save progress after each cluster summarization
@@ -258,6 +281,7 @@ export async function buildRaptorTree(
       // Store new level records
       if (newRecords.length > 0) {
         await addToKBTable(kbId, newRecords);
+        await stopIfDocumentsRemoved();
       }
 
       currentLevel++;
@@ -348,4 +372,21 @@ export function scheduleRaptorBuild(
   timer.unref?.();
   pendingAutoBuilds.set(kbId, timer);
   log.info("RAPTOR rebuild scheduled", { kbId, delay_ms: delayMs });
+}
+
+// ─── Removed documents ───────────────────────────────────────────
+
+/**
+ * Delete a KB's RAPTOR summaries (level > 0) after documents are removed.
+ * Summaries can quote the removed text, and removing a document is how an
+ * owner takes content out of search, so they go now instead of at the next
+ * rebuild. They live only in the KB's LanceDB table: the FTS index holds
+ * level-0 chunks only. A build already running stops instead of storing
+ * summaries of the removed text.
+ */
+export async function discardRaptorSummaries(kbId: string): Promise<void> {
+  // Bump before deleting, so a build that writes after this delete sees it.
+  summaryGenerations.set(kbId, (summaryGenerations.get(kbId) ?? 0) + 1);
+  await deleteKBSummaries(kbId);
+  log.info("RAPTOR summaries discarded after a document removal", { kbId });
 }
