@@ -25,7 +25,6 @@ import { JobTypeBadge, StatusBadge } from "../shared/Badge.js";
 import { LogTerminal } from "../workers/LogTerminal.js";
 import { EventsTimeline } from "./EventsTimeline.js";
 import { PerformanceCard } from "./PerformanceCard.js";
-import { ResearchAudit } from "./ResearchAudit.js";
 
 const JOB_POLL_MS = 5_000;
 const FINISHED = new Set(["DONE", "FAILED", "CANCELED", "DELETED"]);
@@ -446,9 +445,6 @@ export function JobDetail() {
           </div>
         )}
       </div>
-
-      {/* Research Audit */}
-      {taskId && <ResearchAudit taskId={taskId} />}
 
       {/* Live worker logs for in-progress jobs */}
       {job.claimed_by && ["RUNNING", "FIXING_CI"].includes(job.status) && (
