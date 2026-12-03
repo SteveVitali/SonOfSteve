@@ -42,7 +42,7 @@ Best for open-source / individual users. Calls the Anthropic API directly; this 
 ```bash
 # .env
 ANTHROPIC_API_KEY=sk-ant-...                    # or SOS_LLM_API_KEY
-SOS_LLM_MODEL=claude-sonnet-5-5                 # optional, this is the default
+SOS_LLM_MODEL=claude-haiku-5-5                  # optional, this is the default
 ```
 
 1. Get an API key from [console.anthropic.com](https://console.anthropic.com)

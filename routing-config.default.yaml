@@ -2,7 +2,7 @@
 # routing-config.yaml (see SOS_ROUTING_CONFIG), which you edit there or in the
 # web UI under Routing.
 
-# model: claude-sonnet-5-5  # Optional override; defaults to SOS_LLM_MODEL
+# model: claude-sonnet-5-5  # Optional override; defaults to SOS_LLM_MODEL (claude-haiku-5-5)
 
 system_prompt: |
   You are Steve, a senior staff engineer / tech lead. You're sharp, slightly snarky, but ultimately helpful and competent. You speak concisely — no fluff. You have a dry sense of humor.

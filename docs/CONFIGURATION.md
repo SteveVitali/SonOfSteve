@@ -16,7 +16,7 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `SLACK_BOT_TOKEN` | No | Bot OAuth token (`xoxb-...`). Required if Slack is enabled. |
 | `SLACK_BOT_USER_ID` | No | Bot's Slack user ID (`U...`). Required if Slack is enabled. |
 | `SOS_LLM_PROVIDER` | No (default: `openai_compatible` if `SOS_LLM_BASE_URL` is set, else `anthropic`) | LLM provider: `anthropic` or `openai_compatible` ([setup](SLACK_SETUP.md#llm-powered-message-routing)) |
-| `SOS_LLM_MODEL` | No (default: `claude-sonnet-5-5`) | Model for routing and chat replies |
+| `SOS_LLM_MODEL` | No (default: `claude-haiku-5-5`) | Model for routing and chat replies. `claude-sonnet-5-5` scored the same on the [routing eval](../src/evals/routing/README.md) at about 20 times the cost |
 | `SOS_LLM_API_KEY` | No | API key for the LLM provider. Falls back to `ANTHROPIC_API_KEY` if not set. |
 | `SOS_LLM_BASE_URL` | Only for `openai_compatible` | Base URL for OpenAI-compatible endpoint (e.g., LiteLLM proxy) |
 | `ANTHROPIC_BASE_URL` | No | Read by the Anthropic SDK: sends Anthropic requests through a proxy. Model IDs aren't checked when it's set, because proxies use their own names |
@@ -122,7 +122,7 @@ Model assignments are centralized in `src/shared/modelConfig.ts`. Each role can 
 
 | Variable | Default | Description |
 |---|---|---|
-| `SOS_LLM_MODEL` | `claude-sonnet-5-5` | Slack/chat message routing, intent classification, and tool-calling |
+| `SOS_LLM_MODEL` | `claude-haiku-5-5` | Slack/chat message routing, intent classification, and tool-calling |
 | `SOS_TITLE_MODEL` | (inherits `SOS_LLM_MODEL`) | Job and chat conversation title generation |
 | `SOS_RESEARCH_LLM_MODEL` | `gpt-4.1-mini` | Research pipeline reasoning calls |
 | `SOS_RAPTOR_MODEL` | (inherits `SOS_RESEARCH_LLM_MODEL`) | RAPTOR tree cluster summarization |

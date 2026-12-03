@@ -28,7 +28,8 @@ const OWNER = "U1";
 const MAX_TOKENS = 1024; // same as the router
 /** Assumed for the estimate; the real numbers are reported after a run. */
 const EST_OUTPUT_TOKENS = 200;
-const CHARS_PER_TOKEN = 3.5;
+/** Measured on the first run: the tool schemas tokenize densely. */
+const CHARS_PER_TOKEN = 2.6;
 const CONCURRENCY = 4;
 
 const on = { enabled: true };

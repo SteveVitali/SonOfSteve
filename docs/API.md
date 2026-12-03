@@ -843,8 +843,8 @@ Returns the active model assignments for all roles (routing, titleGeneration, re
 ```json
 {
   "models": {
-    "routing": { "model": "claude-sonnet-5-5", "envVar": "SOS_LLM_MODEL" },
-    "titleGeneration": { "model": "claude-sonnet-5-5", "envVar": "SOS_TITLE_MODEL" },
+    "routing": { "model": "claude-haiku-5-5", "envVar": "SOS_LLM_MODEL" },
+    "titleGeneration": { "model": "claude-haiku-5-5", "envVar": "SOS_TITLE_MODEL" },
     "research": { "model": "gpt-4.1-mini", "envVar": "SOS_RESEARCH_LLM_MODEL" },
     "raptorSummarization": { "model": "gpt-4.1-mini", "envVar": "SOS_RAPTOR_MODEL" },
     "embedding": { "model": "text-embedding-3-small", "envVar": "SOS_EMBEDDING_MODEL" },
@@ -883,7 +883,7 @@ Returns the resolved model for each role, the overrides in `model-config.yaml`, 
 **Response:**
 ```json
 {
-  "models": { "routing": { "model": "claude-sonnet-5-5", "source": "default", "envVar": "SOS_LLM_MODEL" } },
+  "models": { "routing": { "model": "claude-haiku-5-5", "source": "default", "envVar": "SOS_LLM_MODEL" } },
   "overrides": { "research": "gpt-4.1-mini" },
   "path": "/path/to/model-config.yaml",
   "provider": { "provider": "anthropic", "api_key_set": false },
