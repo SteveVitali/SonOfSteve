@@ -779,7 +779,7 @@ POST /api/web/chats
 
 Creates a new chat conversation.
 
-**Response:** `{ "conversation": { "id": "...", "messages": [] } }`
+**Response:** `{ "conversation": { "conversation_id": "...", "owner": "...", "messages": [], "linked_task_ids": [], ... } }`
 
 ### List Conversations
 
@@ -795,7 +795,7 @@ GET /api/web/chats?limit=50&offset=0
 GET /api/web/chats/:id
 ```
 
-**Response:** `{ "conversation": { "id": "...", "messages": [...] } }`
+**Response:** `{ "conversation": { "conversation_id": "...", "messages": [...], ... } }`
 
 ### Send Message
 

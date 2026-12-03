@@ -732,6 +732,7 @@ Implicit-feedback signals have no single source paper here; they are hand-writte
 - Vector search relies on LanceDB returning `_distance` without selecting it; if that stops, every similarity becomes 0. ([#100](https://github.com/SteveVitali/SonOfSteve/issues/100))
 - Each manual reflection reviews the latest 200 episodes again and nothing removes duplicates, so every run adds near-copies of the same reflections. ([#137](https://github.com/SteveVitali/SonOfSteve/issues/137))
 - If embedding the message fails, fact extraction runs with no candidates and can only ADD, which creates duplicates. ([#138](https://github.com/SteveVitali/SonOfSteve/issues/138))
+- Extraction re-adds facts from earlier turns of the same conversation: the earlier turns are in the prompt, but candidates come only from the current message, so a multi-turn chat duplicates memories. ([#148](https://github.com/SteveVitali/SonOfSteve/issues/148))
 
 ## Not built
 

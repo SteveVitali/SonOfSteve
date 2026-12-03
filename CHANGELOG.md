@@ -31,6 +31,8 @@ A pass over the knowledge layer and the GitHub Hub, after auditing the docs agai
 - Reference docs for [knowledge bases](docs/KNOWLEDGE_BASES.md), the [research pipeline](docs/RESEARCH_PIPELINE.md), [context assembly](docs/CONTEXT_ASSEMBLY.md), [memory](docs/MEMORY.md) and the [GitHub Hub](docs/GITHUB_HUB.md) replace the design documents, with every claim checked against the code ([#144](https://github.com/SteveVitali/SonOfSteve/pull/144)).
 - The README describes each subsystem, with its mechanisms and parameters.
 - The knowledge layer is described by what it needs, not as experimental ([#68](https://github.com/SteveVitali/SonOfSteve/pull/68)).
+- Screenshots of the Jobs, Knowledge, Research, Chats and Memory tabs in the README, from a demo built on this repo's own docs.
+- API: creating a chat returns the conversation with `conversation_id`, not `id`.
 
 ## 0.1.0 (2026-12-03): the first public release
 

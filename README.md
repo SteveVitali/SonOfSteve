@@ -137,6 +137,10 @@ More in [ARCHITECTURE](docs/ARCHITECTURE.md).
 - **Shared queue:** several workers can share it, on one machine or several.
 - **What the web UI shows:** each job's events, PRs, CI results, Claude cost and live agent output.
 
+<img src="docs/assets/screenshots/job.png" width="800" alt="A finished job in the Jobs tab: the task, execution details, the draft PR link, a summary with the files changed and passing tests, and a timeline of agent, self-review, checks and CI time with per-session cost">
+
+*A job on a demo repo: the repo's tests passed, a self-review pass ran, and the draft PR's CI passed. The coding and review sessions cost $0.35 in all.*
+
 ### Chat and routing
 
 Every message is routed by one LLM call with tools, built from `routing-config.yaml`. The default routing model is `claude-haiku-5-5`, picked by the [routing eval](#evals).
@@ -193,6 +197,10 @@ Only the owner and `SOS_ALLOWED_USERS` can use actions with side effects. Everyo
   - Removing a document drops the summaries at once and schedules a rebuild.
   - The Knowledge tab draws the tree.
 
+<img src="docs/assets/screenshots/knowledge-raptor.png" width="800" alt="The Knowledge tab showing a four-level RAPTOR tree, with a level-2 summary about hybrid search open in the side panel">
+
+*The RAPTOR tree for a knowledge base built from this repo's docs: 538 chunks, summarized into 68, 9 and then 2 nodes. The open level-2 summary is about hybrid search.*
+
 ### Research pipeline
 
 [RESEARCH_PIPELINE](docs/RESEARCH_PIPELINE.md) answers a question in several LLM-guided steps:
@@ -212,6 +220,10 @@ The `agent` strategy gives the same operations to a [ReAct](https://arxiv.org/ab
 
 Every run is saved as a session, with each stage, LLM call and search. The Research tab replays it as a timeline, compares strategies side by side, and streams runs live as NDJSON.
 
+<img src="docs/assets/screenshots/research-deep.png" width="800" alt="The Research tab after a deep run: totals, a pipeline timeline with each stage's time and LLM calls, and the sources used">
+
+*A `deep` run in the Research tab: each stage's time and LLM calls, then the sources it used (29 s, 5 LLM calls, $0.004).*
+
 ### Context assembly
 
 [CONTEXT_ASSEMBLY](docs/CONTEXT_ASSEMBLY.md) decides what background a prompt gets:
@@ -221,6 +233,10 @@ Every run is saved as a session, with each stage, LLM call and search. The Resea
 4. It packs the best items into one token budget (`SOS_CONTEXT_MAX_TOKENS`) and wraps them as untrusted data.
 
 The result fills `{CONTEXT}` in the routing prompt, and the owner's profile fills `{USER_CONTEXT}`. Workers can ask for the same context for coding and plan jobs (`SOS_JOB_KB_CONTEXT=true`).
+
+<img src="docs/assets/screenshots/chat.png" width="800" alt="Web chat: a question about how coding jobs get docs as context, answered from the knowledge base with the source doc and issue numbers cited">
+
+*Web chat answering from the same knowledge base, citing the doc and the issues it relied on.*
 
 ### Memory
 
@@ -239,6 +255,10 @@ Memory search is hybrid too:
 - Results are ranked by a composite of similarity (0.45), recency with a 30-day half-life (0.20), importance (0.20) and access count (0.15).
 
 The Memory tab lists, searches, edits and invalidates memories, shows episodes and the profile, and edits its settings. Only the owner's messages are recorded, and they are stored in your MongoDB and on local disk; [MEMORY](docs/MEMORY.md#privacy) covers what is kept and how to erase it.
+
+<img src="docs/assets/screenshots/memory.png" width="800" alt="The Memory tab's list of facts extracted from web chats, each with tags, importance and confidence bars, and access counts">
+
+*Facts the memory pipeline extracted from web chats, with tags, importance, confidence and access counts.*
 
 ### GitHub Hub
 
