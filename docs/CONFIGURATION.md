@@ -261,6 +261,10 @@ The worker runs Claude Code with least privilege, because its instructions come 
 | `SOS_AGENT_ALLOW_WRITE` | (package caches) | Extra comma-separated paths sandboxed commands may write |
 | `SOS_AGENT_ENV_PASSTHROUGH` | (none) | Extra comma-separated env var names to pass to the agent and to local checks (e.g. `NPM_TOKEN`). Server secrets are dropped even if listed |
 
+### The server in a container
+
+`docker compose --profile app up -d --build` runs the server next to MongoDB, with the UI at <http://localhost:3000> (or `SOS_SERVER_PORT`). It reads `.env`, but always uses the `mongo` service, keeps its data (knowledge bases, memory, routing and model config) in the `server-data` volume, and starts no worker. Run a worker on the host with `npm run worker`, or add `--profile worker`; for a worker container talking to this one, set `SOS_WORKER_API_BASE_URL=http://server:3000`.
+
 ### Workers in a container or VM
 
 Workers run fine on your own machine. Run them somewhere else when you want job code, including a repository's tests and install scripts, kept off it.
