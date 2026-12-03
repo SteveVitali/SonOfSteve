@@ -62,3 +62,12 @@ export async function saveMemoryConfigOverrides(updates: unknown): Promise<Memor
   }
   return loadEffectiveMemoryConfig();
 }
+
+/**
+ * Remove every persisted override; returns the env-default config. Saving `{}`
+ * can't do this, because saving only ever adds keys.
+ */
+export async function resetMemoryConfigOverrides(): Promise<MemoryConfig> {
+  await configCollection().deleteOne({ _id: "config" });
+  return loadEffectiveMemoryConfig();
+}

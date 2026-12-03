@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { InteractionEpisode, MemoryNote } from "../../shared/memoryTypes.js";
 import { _setTestDb } from "../mongo.js";
 import { ensureEpisodeIndexes, insertEpisode } from "./episodeRepo.js";
+import { loadMemoryConfig } from "./memoryConfig.js";
 import { ensureMemoryNoteIndexes, insertMemory } from "./memoryRepo.js";
 import { createMemoryRoutes } from "./memoryRoutes.js";
 
@@ -229,6 +230,23 @@ describe("memoryRoutes", () => {
       expect(res.body.memories).toHaveLength(2);
       expect(res.body.total).toBe(5);
     });
+
+    it("includes invalidated memories only when asked", async () => {
+      await insertMemory(makeMemory({ memory_id: "active" }));
+      await insertMemory(makeMemory({ memory_id: "gone", invalidated_at: new Date() }));
+
+      const active = await request(app).get("/api/web/memory/memories").expect(200);
+      expect(active.body.memories.map((m: MemoryNote) => m.memory_id)).toEqual(["active"]);
+
+      const all = await request(app)
+        .get("/api/web/memory/memories?include_invalidated=true")
+        .expect(200);
+      expect(all.body.memories.map((m: MemoryNote) => m.memory_id).sort()).toEqual([
+        "active",
+        "gone",
+      ]);
+      expect(all.body.total).toBe(2);
+    });
   });
 
   // ─── GET /memories/:memory_id ─────────────────────────────
@@ -307,12 +325,25 @@ describe("memoryRoutes", () => {
       const { runReflection } = await import("./pipelines/reflectionEngine.js");
 
       await request(app).post("/api/web/memory/reflect").send({}).expect(200);
-      expect(runReflection).toHaveBeenLastCalledWith("test-owner", expect.any(Object));
+      expect(runReflection).toHaveBeenLastCalledWith(
+        "test-owner",
+        expect.any(Object),
+        expect.anything(),
+      );
 
       await request(app)
         .post("/api/web/memory/reflect")
         .send({ owner: "someone-else" })
         .expect(400);
+    });
+
+    it("runs in manual mode, ignoring the last-run checkpoint", async () => {
+      const { runReflection } = await import("./pipelines/reflectionEngine.js");
+
+      await request(app).post("/api/web/memory/reflect").send({}).expect(200);
+      expect(runReflection).toHaveBeenLastCalledWith("test-owner", expect.any(Object), {
+        skipTimestampFilter: true,
+      });
     });
   });
 
@@ -512,6 +543,24 @@ describe("memoryRoutes", () => {
       const res = await request(app).put("/api/web/memory/config").send([1, 2, 3]).expect(400);
 
       expect(res.body.error).toBe("Request body must be a partial MemoryConfig object");
+    });
+  });
+
+  // ─── DELETE /config ───────────────────────────────────────
+  describe("DELETE /config", () => {
+    it("removes the overrides and returns the env defaults", async () => {
+      const defaults = loadMemoryConfig();
+      await request(app)
+        .put("/api/web/memory/config")
+        .send({ retrieval_max_memories: defaults.retrieval_max_memories + 7 })
+        .expect(200);
+
+      const res = await request(app).delete("/api/web/memory/config").expect(200);
+
+      expect(res.body.config).toEqual(defaults);
+      expect(await db.collection("memory_config").countDocuments()).toBe(0);
+      const getRes = await request(app).get("/api/web/memory/config").expect(200);
+      expect(getRes.body.config.retrieval_max_memories).toBe(defaults.retrieval_max_memories);
     });
   });
 
