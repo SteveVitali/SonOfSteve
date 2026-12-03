@@ -26,7 +26,7 @@ export function cleanLog(raw: string, maxChars = LOG_CHARS_PER_JOB): string {
     .split("\n")
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI colour codes
     .map((l) => l.replace(/\x1b\[[0-9;]*m/g, ""))
-    .map((l) => l.split("\t").at(-1) ?? "")
+    .map((l) => (l.split("\t").length >= 3 ? l.split("\t").slice(2).join("\t") : l))
     .map((l) => l.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").trimEnd());
   const text = redactSecrets(lines.join("\n").trim());
   return text.length > maxChars ? `…\n${text.slice(-maxChars)}` : text;
@@ -129,10 +129,10 @@ export class GitHubActionsProvider implements CIProvider {
           cwd: worktreePath,
           timeoutMs: 60_000,
         });
-        const log = cleanLog(raw, Math.min(LOG_CHARS_PER_JOB, budget));
-        if (!log) continue;
-        budget -= log.length;
-        out.push(`Log of "${check.name}" (end):\n${log}`);
+        const text = cleanLog(raw, Math.min(LOG_CHARS_PER_JOB, budget));
+        if (!text) continue;
+        budget -= text.length;
+        out.push(`Log of "${check.name}" (end):\n${text}`);
       } catch (err: unknown) {
         log.warn("Couldn't read a failed job's log", { job, error: (err as Error).message });
       }

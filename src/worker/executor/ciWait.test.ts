@@ -174,6 +174,7 @@ describe("CI failure details for a fix run", () => {
     const out = cleanLog(long, 100);
     expect(out.startsWith("…")).toBe(true);
     expect(out.endsWith("line 1999")).toBe(true);
+    expect(cleanLog("job\tstep\t2026-12-02T10:00:00Z a\tb")).toBe("a\tb");
     expect(actionsJobId("https://github.com/o/r/actions/runs/1/job/2")).toBe("2");
     expect(actionsJobId("https://ci.example.com/x")).toBeNull();
   });
