@@ -233,7 +233,7 @@ ${extra}`,
   describe("when an agent commits its own work", () => {
     // The agent's sandbox doesn't get the test's Git identity or config.
     const agentCommit = (message: string) =>
-      `require("node:child_process").execFileSync("git", ["-c", "user.name=Agent", "-c", "user.email=agent@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qam", ${JSON.stringify(message)}]);`;
+      `{ const cp = require("node:child_process"); cp.execFileSync("git", ["add", "-A"]); cp.execFileSync("git", ["-c", "user.name=Agent", "-c", "user.email=agent@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", ${JSON.stringify(message)}]); }`;
     const lintRuns = () => path.join(fake.dir, "lint-runs");
     const countingLint = () => [
       "node",
@@ -266,7 +266,7 @@ ${succeed}`,
     it("re-runs the checks when the review commits its fix itself", async () => {
       installClaude(
         fake,
-        `if (stdin.includes("# Self-Review")) { fs.writeFileSync("greeting.txt", "hello, world!\\n"); ${agentCommit("review: punctuation")} }
+        `if (stdin.includes("# Self-Review")) { fs.writeFileSync("CHANGES.md", "- Fixed the greeting\\n"); ${agentCommit("review: add a changelog entry")} }
 else { ${edit} ${agentCommit("agent: fix greeting")} }
 ${succeed}`,
       );
@@ -275,7 +275,14 @@ ${succeed}`,
 
       expect(api.fail).not.toHaveBeenCalled();
       expect(readFileSync(lintRuns(), "utf8")).toBe("xx");
-      expect(git(remote, "show", `${remoteBranches()[0]}:greeting.txt`)).toBe("hello, world!");
+      const [branch] = remoteBranches();
+      expect(git(remote, "show", `${branch}:greeting.txt`)).toBe("hello, world");
+      expect(git(remote, "show", `${branch}:CHANGES.md`)).toBe("- Fixed the greeting");
+      // The summary's file stats cover the whole branch, not just the review's commit.
+      const summary: string = api.awaitApproval.mock.calls[0][2].result_summary;
+      expect(summary).toContain("greeting.txt");
+      expect(summary).toContain("CHANGES.md");
+      expect(summary).toContain("2 files changed");
     });
   });
 
