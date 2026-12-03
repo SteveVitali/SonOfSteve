@@ -453,7 +453,8 @@ son-of-steve/
 │   │   │   ├── routingConfig.ts    # Load, save, reload, watch routing-config.yaml
 │   │   │   ├── routingTypes.ts     # TypeScript interfaces for YAML config schema (14 execution types)
 │   │   │   ├── defaultConfig.ts    # Reads routing-config.default.yaml
-│   │   │   ├── executors.ts        # Action execution dispatch (14 handlers, one per execution type)
+│   │   │   ├── executors.ts        # Dispatches each action to its execution type's executor
+│   │   │   ├── executors/          # One file per group: jobs, github, shellWebhook, image, leaveChannel
 │   │   │   ├── availability.ts     # Hides actions whose module is off
 │   │   │   ├── toolBuilder.ts      # Build LLM tool definitions + prompt sections from YAML actions
 │   │   │   ├── template.ts         # Mustache-style template rendering for replies
