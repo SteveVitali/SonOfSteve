@@ -1,7 +1,32 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LLMProvider } from "../llm/llmProvider.js";
 import type { RecapData, TeamRecapData } from "./recapService.js";
-import { buildMyRecapPrompt, buildTeamRecapPrompt } from "./recapService.js";
+import { buildMyRecapPrompt, buildTeamRecapPrompt, executeRecapInline } from "./recapService.js";
 import { makePr as _makePr } from "./testHelpers.js";
+
+const prFilters = vi.hoisted(() => [] as Record<string, unknown>[]);
+
+vi.mock("../githubSync/githubConfig.js", () => ({
+  resolveGitHubConfig: vi.fn().mockResolvedValue({ org: "org", teamSlug: "", username: "alice" }),
+}));
+
+vi.mock("../../shared/modelConfig.js", () => ({ getModelForRole: vi.fn(() => "test-model") }));
+
+// A cursor over one merged PR that records each query's filter.
+vi.mock("../githubSync/githubRepo.js", async () => {
+  const { makePr } = await import("./testHelpers.js");
+  const docs = [makePr({ state: "merged", merged_at: new Date("2026-01-02") })];
+  const cursor = { sort: () => cursor, limit: () => cursor, toArray: async () => docs };
+  return {
+    getPrsCollection: () => ({
+      find: (filter: Record<string, unknown>) => {
+        prFilters.push(filter);
+        return cursor;
+      },
+    }),
+    getOrgMembersCollection: vi.fn(),
+  };
+});
 
 /** Wrapper that defaults state to 'merged' for recap tests. */
 const makePr: typeof _makePr = (overrides = {}) =>
@@ -85,6 +110,18 @@ describe("buildMyRecapPrompt", () => {
     const prompt = buildMyRecapPrompt(data, "7d");
     expect(prompt).toContain("PRs Merged (0)");
     expect(prompt).toContain("(none)");
+  });
+
+  it("words a date range as a period, not as 'the past'", () => {
+    const data: RecapData = {
+      mergedPrs: [],
+      reviewedPrs: [],
+      totalAdditions: 0,
+      totalDeletions: 0,
+      reposTouched: [],
+    };
+    const prompt = buildMyRecapPrompt(data, "2026-01-01..2026-01-31");
+    expect(prompt).toContain("over 2026-01-01 to 2026-01-31.");
   });
 
   it("defaults time range to 7d", () => {
@@ -231,5 +268,45 @@ describe("recap prompts treat PR text as untrusted", () => {
     expect(prompt.slice(prompt.lastIndexOf("</retrieved_context>"))).toContain(
       "Write a team summary",
     );
+  });
+});
+
+describe("executeRecapInline: time ranges", () => {
+  const provider = {
+    chat: vi.fn().mockResolvedValue({ text: "summary" }),
+  } as unknown as LLMProvider;
+
+  beforeEach(() => {
+    prFilters.length = 0;
+  });
+
+  it("labels the recap with the range it actually queried", async () => {
+    const out = await executeRecapInline("my_recap", { time_range: "this year" }, provider);
+    expect(out.startsWith("📊 *My Recap (7d)*")).toBe(true);
+  });
+
+  it("queries a date range up to the end of its last day", async () => {
+    const out = await executeRecapInline(
+      "my_recap",
+      { time_range: "2026-01-01..2026-01-31" },
+      provider,
+    );
+    expect(out.startsWith("📊 *My Recap (2026-01-01..2026-01-31)*")).toBe(true);
+    expect(prFilters.length).toBeGreaterThan(0);
+    for (const filter of prFilters) {
+      expect(filter.merged_at).toEqual({
+        $gte: new Date("2026-01-01T00:00:00Z"),
+        $lt: new Date("2026-02-01T00:00:00Z"),
+      });
+    }
+  });
+
+  it("accepts a range in years", async () => {
+    const out = await executeRecapInline("my_recap", { time_range: "1y" }, provider);
+    expect(out.startsWith("📊 *My Recap (1y)*")).toBe(true);
+    const yearAgo = Date.now() - 365 * 24 * 60 * 60 * 1000;
+    const mergedAt = prFilters[0].merged_at as { $gte: Date; $lt?: Date };
+    expect(mergedAt.$gte.getTime()).toBeCloseTo(yearAgo, -4);
+    expect(mergedAt.$lt).toBeUndefined();
   });
 });
