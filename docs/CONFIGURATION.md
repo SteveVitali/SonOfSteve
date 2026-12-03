@@ -86,18 +86,19 @@ The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activ
 
 | Variable | Required | Description |
 |---|---|---|
-| `SOS_EMBEDDING_PROVIDER` | No (default: `openai`) | Embedding provider. Currently supports `openai` (works with any OpenAI-compatible API). |
-| `SOS_EMBEDDING_MODEL` | No (default: `text-embedding-3-small`) | Embedding model name |
+| `SOS_EMBEDDING_PROVIDER` | No (default: `openai`) | Read and logged only: `openai` and `openai_compatible` behave the same. Any OpenAI-compatible API works through `SOS_EMBEDDING_BASE_URL`. |
+| `SOS_EMBEDDING_MODEL` | No (default: `text-embedding-3-small`) | Embedding model name. Takes effect after a restart, and existing knowledge bases aren't re-embedded: re-create them after a change ([details](KNOWLEDGE_BASES.md#changing-the-embedding-model)) |
 | `SOS_EMBEDDING_API_KEY` | Only if KB is used | API key for the embedding provider. Falls back to `OPENAI_API_KEY` if not set. |
 | `SOS_EMBEDDING_BASE_URL` | No | Custom base URL for the embedding API (e.g., a LiteLLM proxy). Defaults to `https://api.openai.com/v1`. |
 | `SOS_EMBEDDING_DIMENSIONS` | No | Optional dimension override passed to the embedding API (for models that support configurable output dimensions). |
-| `SOS_KB_STORAGE_DIR` | No | Directory for LanceDB vector data and SQLite FTS5 keyword indexes. Defaults to `$SOS_WORKSPACE_ROOT/kb` or `.sos-kb` in the project root. Each KB gets a LanceDB table and a `fts_{kb_id}.sqlite` file in this directory. |
+| `SOS_KB_STORAGE_DIR` | No | Directory for LanceDB vector data and SQLite FTS5 keyword indexes. Defaults to `$SOS_WORKSPACE_ROOT/kb` or `.sos-kb` in the project root. Each KB gets a LanceDB table `kb_<kb_id>` and a file `fts_<kb_id>.sqlite` in this directory, with hyphens in the id replaced by underscores. |
 | `SOS_KB_MAX_UPLOAD_MB` | No (default: `50`) | Maximum size of a single uploaded file. Uploads are streamed to a staging directory (`<os tmpdir>/sos-kb-uploads`) rather than held in memory; larger files are rejected with HTTP 413. |
 | `SOS_KB_MAX_FILES_PER_UPLOAD` | No (default: `50`) | Maximum number of files in one upload request; more are rejected with HTTP 400. Zip large folders or upload in batches. |
-| `SOS_KB_MAX_EXTRACTED_MB` | No (default: `500`) | Maximum total bytes extracted from a single `.zip`/`.tar`/`.tar.gz` archive. Checked before extraction (declared zip sizes, decompressed tar stream size) and again on what landed on disk. |
+| `SOS_KB_MAX_EXTRACTED_MB` | No (default: `500`) | Maximum total bytes extracted from a single `.zip`/`.tar`/`.tar.gz`/`.tgz` archive (tar must be POSIX ustar, uncompressed or gzip). Checked before extraction (declared zip sizes, decompressed tar stream size) and again on what landed on disk. |
 | `SOS_KB_MAX_ARCHIVE_ENTRIES` | No (default: `5000`) | Maximum number of entries (files + directories) in a single archive. Archives containing absolute paths, `..` segments, symlinks/hard links or special files are rejected outright. |
+| `SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS` | No (default: `120`) | Quiet period after the last upload or document removal before a knowledge base's RAPTOR tree is rebuilt automatically. Each upload or removal restarts the timer. |
 
-RAPTOR summary trees are rebuilt from scratch: the previous summary levels are replaced, never mixed with new ones. A failed summarization call fails the build and records the error, instead of quietly storing raw chunk excerpts as "summaries". After uploads, a rebuild is scheduled once uploads go quiet (`SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS`, default `120`), so a burst of uploads leads to one rebuild instead of one per upload. Builds interrupted by a restart are marked as such at startup.
+RAPTOR summary trees are rebuilt from scratch: the previous summary levels are replaced, never mixed with new ones. A failed summarization call fails the build and records the error, instead of quietly storing raw chunk excerpts as "summaries". After uploads and document removals, a rebuild is scheduled once they go quiet (`SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS`), so a burst of uploads leads to one rebuild instead of one per upload. Removing a document also deletes the knowledge base's summaries at once, and a build already running stops, so removed text leaves search right away. Automatic rebuilds call the research LLM once per cluster. Builds interrupted by a restart are marked as such at startup. See [RAPTOR](KNOWLEDGE_BASES.md#raptor).
 
 Vector search (knowledge base and memory) uses **cosine similarity**, from 0 (unrelated) to 1 (same direction). Every similarity setting means that: a KB's `min_similarity_score` (default 0.3), the research strategies' thresholds, and the memory thresholds. Earlier versions converted LanceDB's default L2 distance with `1/(1+d)`, which gave even unrelated text about 0.33, so thresholds below that let everything through. Existing vector data doesn't need re-indexing.
 
