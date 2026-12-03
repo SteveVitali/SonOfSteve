@@ -3,6 +3,7 @@ import type { WorkerLogLine } from "../../shared/types.js";
 import {
   clearWorkerWs,
   deregisterWorker,
+  getAllLogHistory,
   getLogHistory,
   getWorker,
   listWorkers,
@@ -10,6 +11,7 @@ import {
   registerWorker,
   sendWorkerCommand,
   setWorkerWs,
+  subscribeToAllLogs,
   subscribeToLogs,
   updateWorkerStatus,
 } from "./workerRegistry.js";
@@ -79,6 +81,28 @@ describe("workerRegistry", () => {
   });
 
   // --- Status ---
+
+  describe("subscribeToAllLogs", () => {
+    it("gets every worker's lines, including later workers, and a sentinel on deregister", () => {
+      registerWorker({ worker_id: "w1", hostname: "h", pid: 1 });
+      const seen: string[] = [];
+      const unsubscribe = subscribeToAllLogs((l) => seen.push(`${l.worker_id}:${l.line || "end"}`));
+      registerWorker({ worker_id: "w2", hostname: "h", pid: 2 });
+      const line = (worker_id: string, text: string): WorkerLogLine => ({
+        worker_id,
+        loop_index: 0,
+        line: text,
+        ts: new Date().toISOString(),
+      });
+      pushLogLine(line("w1", "a"));
+      pushLogLine(line("w2", "b"));
+      expect(getAllLogHistory().map((l) => l.line)).toEqual(["a", "b"]);
+      deregisterWorker("w2");
+      unsubscribe();
+      pushLogLine(line("w1", "after"));
+      expect(seen).toEqual(["w1:a", "w2:b", "w2:end"]);
+    });
+  });
 
   describe("updateWorkerStatus", () => {
     it("updates loops and refreshes status to online", () => {

@@ -34,10 +34,12 @@ import { resolveSlackUser } from "../slack/userResolver.js";
 import { spawnWorkerProcess } from "../workers/spawnWorker.js";
 import {
   deregisterWorker,
+  getAllLogHistory,
   getLogHistory,
   getWorker,
   listWorkers,
   sendWorkerCommand,
+  subscribeToAllLogs,
   subscribeToLogs,
 } from "../workers/workerRegistry.js";
 
@@ -584,7 +586,27 @@ export function createWebRoutes(config: ServerConfig): Router {
     res.json({ ok: true });
   });
 
-  // GET /api/web/workers/:id/logs — SSE stream of log lines
+  // GET /api/web/worker-logs — one SSE stream of every worker's log lines, so the
+  // UI needs one connection however many log views are open.
+  router.get("/worker-logs", (req: Request, res: Response) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+    for (const line of getAllLogHistory()) res.write(`data: ${JSON.stringify(line)}\n\n`);
+    const unsubscribe = subscribeToAllLogs((line) => {
+      if (!line.ts) {
+        res.write(
+          `event: worker-closed\ndata: ${JSON.stringify({ worker_id: line.worker_id })}\n\n`,
+        );
+        return;
+      }
+      res.write(`data: ${JSON.stringify(line)}\n\n`);
+    });
+    req.on("close", unsubscribe);
+  });
+
+  // GET /api/web/workers/:id/logs — SSE stream of one worker's log lines
   router.get("/workers/:id/logs", (req: Request, res: Response) => {
     const workerId = pstr(req.params.id);
     const worker = getWorker(workerId);
