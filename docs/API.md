@@ -324,7 +324,7 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 - `query` (required) — the user's query text
 - `owner` (required) — owner ID (e.g., Slack user ID) for memory retrieval
 - `scopes` (required) — KB scope filter array
-- `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research
+- `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research. `SOS_CONTEXT_DEEP_ENABLED=false` turns escalation off whatever this says
 - `maxTokens` (optional, default: from config) — shared token budget for the final context string
 
 **Response:**
@@ -355,7 +355,7 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 POST /api/worker/kb/search
 ```
 
-Searches enabled knowledge bases by scope. Used by workers to fetch KB context before Claude sessions.
+Searches enabled knowledge bases by scope, with the worker token. The bundled worker fetches job context from `POST /api/worker/context` instead.
 
 **Body:**
 ```json
@@ -1669,6 +1669,7 @@ All query params are optional. Only active (non-invalidated) memories are return
 - `limit` (default: 50, max: 100)
 - `offset` (default: 0)
 - `tag` — filter to memories containing this tag
+- `include_invalidated` — `true` to include invalidated memories as well
 
 **Response:**
 ```json
@@ -1740,7 +1741,7 @@ Only `query` is required. All other fields are optional.
 POST /api/web/memory/reflect
 ```
 
-Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters recent episodes, generates higher-level insights, and updates the user profile.
+Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters recent episodes, generates higher-level insights, and updates the user profile. Unlike the scheduled run, it reviews the latest 200 episodes whether or not an earlier run saw them; it still needs at least `reflection_min_episodes` of them, and does nothing while reflection is disabled.
 
 **Body (optional):** `{ "owner": "global" }`
 
@@ -1887,6 +1888,16 @@ Persists partial config overrides to MongoDB. Merged with env var defaults at re
 ```
 
 **Response:** `{ "config": { ... } }` (the full effective config after merge)
+
+### Reset Memory Config
+
+```
+DELETE /api/web/memory/config
+```
+
+Deletes every persisted override, so the env var defaults apply again, and applies the result immediately.
+
+**Response:** `{ "config": { ... } }` (the env-default config)
 
 ---
 

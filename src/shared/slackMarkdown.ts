@@ -30,6 +30,26 @@ export function neutralizeBroadcastMentions(text: string): string {
     );
 }
 
+/**
+ * Make third-party text (a PR title, say) safe to drop into a chat reply, so it
+ * can't add links or mentions. The same reply text goes to Slack, Discord and
+ * web chat, so this uses look-alike characters rather than Slack's `&lt;`
+ * escapes, which would show up literally on the other two:
+ * - `<` and `>` become `‹` and `›`: no Slack `<url|label>`, `<@U…>` or `<!here>`,
+ *   no Discord `<@id>`, and nothing for web chat's `slackToMarkdown` to link.
+ * - `](` gets a space, so `[label](url)` isn't a masked link in Discord or web
+ *   chat, and `markdownToSlack` doesn't turn it into one for Slack.
+ * - An `&` that starts an entity Slack decodes (`&lt;`, `&gt;`, `&amp;`)
+ *   becomes `＆`, so Slack shows the same characters the others do.
+ */
+export function neutralizeChatMarkup(text: string): string {
+  return text
+    .replace(/&(?=(?:lt|gt|amp);)/gi, "＆")
+    .replaceAll("<", "‹")
+    .replaceAll(">", "›")
+    .replaceAll("](", "] (");
+}
+
 export function markdownToSlack(text: string): string {
   return neutralizeBroadcastMentions(convertMarkdownToSlack(text));
 }

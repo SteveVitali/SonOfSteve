@@ -46,6 +46,11 @@ function tplCtx(
   };
 }
 
+function synthesisFailedReply(found: number): string {
+  const passages = found === 1 ? "1 relevant passage" : `${found} relevant passages`;
+  return `I found ${passages} in the knowledge bases but couldn't write an answer from them. Please try again in a moment.`;
+}
+
 // ---------------------------------------------------------------------------
 // Executor entry point (called from executors.ts)
 // ---------------------------------------------------------------------------
@@ -132,10 +137,12 @@ export async function executeResearch(
         );
         answer = synthesis.answer;
       } catch (synthErr) {
-        log.warn("User-facing synthesis failed, using raw context", {
+        // Say so plainly rather than falling back to result.context: that is raw
+        // document text, which must not be posted to chat (AGENTS.md rule 7).
+        log.warn("User-facing synthesis failed", {
           error: (synthErr as Error).message,
         });
-        answer = result.context;
+        answer = synthesisFailedReply(result.chunks.length);
       }
     }
 

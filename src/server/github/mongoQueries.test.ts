@@ -7,6 +7,7 @@ vi.mock("../githubSync/githubConfig.js", () => ({
 import {
   executeInstantQueryFromMongo,
   GITHUB_ORG_NOT_CONFIGURED,
+  mergedAtFilter,
   parseTimeRange,
 } from "./mongoQueries.js";
 
@@ -19,45 +20,78 @@ describe("executeInstantQueryFromMongo", () => {
 });
 
 describe("parseTimeRange", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const daysAgo = (n: number) => Date.now() - n * DAY;
+
   it("defaults to 7 days when no input", () => {
     const result = parseTimeRange();
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    expect(result.getTime()).toBeCloseTo(sevenDaysAgo, -3);
+    expect(result.since.getTime()).toBeCloseTo(daysAgo(7), -3);
+    expect(result.until).toBeUndefined();
+    expect(result.label).toBe("7d");
   });
 
-  it("defaults to 7 days for invalid input", () => {
+  it("defaults to 7 days for invalid input, and says so in the label", () => {
     const result = parseTimeRange("foobar");
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    expect(result.getTime()).toBeCloseTo(sevenDaysAgo, -3);
+    expect(result.since.getTime()).toBeCloseTo(daysAgo(7), -3);
+    expect(result.label).toBe("7d");
   });
 
   it("parses days", () => {
     const result = parseTimeRange("14d");
-    const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
-    expect(result.getTime()).toBeCloseTo(fourteenDaysAgo, -3);
+    expect(result.since.getTime()).toBeCloseTo(daysAgo(14), -3);
+    expect(result.label).toBe("14d");
   });
 
   it("parses weeks", () => {
-    const result = parseTimeRange("2w");
-    const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
-    expect(result.getTime()).toBeCloseTo(fourteenDaysAgo, -3);
+    expect(parseTimeRange("2w").since.getTime()).toBeCloseTo(daysAgo(14), -3);
   });
 
   it("parses months", () => {
-    const result = parseTimeRange("3m");
-    const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
-    expect(result.getTime()).toBeCloseTo(ninetyDaysAgo, -3);
+    expect(parseTimeRange("3m").since.getTime()).toBeCloseTo(daysAgo(90), -3);
   });
 
-  it("falls back to 7d for unsupported formats", () => {
-    const result = parseTimeRange("2025-06-01..2025-07-01");
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    expect(result.getTime()).toBeCloseTo(sevenDaysAgo, -3);
+  it("parses years", () => {
+    const result = parseTimeRange("1y");
+    expect(result.since.getTime()).toBeCloseTo(daysAgo(365), -3);
+    expect(result.until).toBeUndefined();
+    expect(result.label).toBe("1y");
   });
 
   it("handles single digit values", () => {
-    const result = parseTimeRange("1d");
-    const oneDayAgo = Date.now() - 1 * 24 * 60 * 60 * 1000;
-    expect(result.getTime()).toBeCloseTo(oneDayAgo, -3);
+    expect(parseTimeRange("1d").since.getTime()).toBeCloseTo(daysAgo(1), -3);
+  });
+
+  it("parses an inclusive date range", () => {
+    const result = parseTimeRange("2025-06-01..2025-07-01");
+    expect(result.since.toISOString()).toBe("2025-06-01T00:00:00.000Z");
+    // The end date counts, so the bound is the start of the next day.
+    expect(result.until?.toISOString()).toBe("2025-07-02T00:00:00.000Z");
+    expect(result.label).toBe("2025-06-01..2025-07-01");
+  });
+
+  it("accepts a one-day range", () => {
+    const result = parseTimeRange("2025-06-01..2025-06-01");
+    expect(result.until?.getTime()).toBe(result.since.getTime() + DAY);
+  });
+
+  it("rejects dates that don't exist and reversed ranges", () => {
+    for (const bad of ["2025-02-30..2025-03-01", "2025-07-01..2025-06-01", "2025-6-1..2025-7-1"]) {
+      const result = parseTimeRange(bad);
+      expect(result.label).toBe("7d");
+      expect(result.until).toBeUndefined();
+    }
+  });
+
+  it("treats a range too large for a Date as unparseable", () => {
+    expect(parseTimeRange("99999999999y").label).toBe("7d");
+  });
+});
+
+describe("mergedAtFilter", () => {
+  it("has an upper bound only when the range has an end", () => {
+    const since = new Date("2025-06-01T00:00:00Z");
+    const until = new Date("2025-07-02T00:00:00Z");
+    expect(mergedAtFilter({ since, label: "7d" })).toEqual({ $gte: since });
+    expect(mergedAtFilter({ since, until, label: "x" })).toEqual({ $gte: since, $lt: until });
   });
 });

@@ -107,8 +107,12 @@ export class OpenAICompatibleProvider implements LLMProvider {
       model: params.model,
       prompt: params.prompt,
       n: 1,
-      response_format: "b64_json",
     };
+    // DALL·E returns a URL unless asked for base64. gpt-image models always
+    // return base64 and reject response_format with a 400.
+    if (params.model.startsWith("dall-e")) {
+      requestParams.response_format = "b64_json";
+    }
 
     // gpt-image-1 and dall-e-3 support different param sets
     if (params.size && params.size !== "auto") {

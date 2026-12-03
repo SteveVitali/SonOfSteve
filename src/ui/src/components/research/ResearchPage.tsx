@@ -26,6 +26,10 @@ const STRATEGY_OPTIONS: Array<{ value: ResearchStrategy | ""; label: string; des
   },
 ];
 
+// The server's budget when kb_context_max_tokens is unset (DEFAULT_KB_MAX_TOKENS in
+// src/server/slack/messageRouter.ts). Showing anything else would misstate it.
+const DEFAULT_MAX_TOKENS = 2000;
+
 export function ResearchPage() {
   // Global config state
   const [configLoading, setConfigLoading] = useState(true);
@@ -38,7 +42,7 @@ export function ResearchPage() {
 
   // Editable fields
   const [chatStrategy, setChatStrategy] = useState<ResearchStrategy | "">("");
-  const [maxTokens, setMaxTokens] = useState<number>(4000);
+  const [maxTokens, setMaxTokens] = useState<number>(DEFAULT_MAX_TOKENS);
   const [dirty, setDirty] = useState(false);
 
   const loadConfig = useCallback(async () => {
@@ -48,7 +52,7 @@ export function ResearchPage() {
       const { config } = await getRoutingConfig();
       setRoutingConfig(config);
       setChatStrategy(config.kb_research_strategy || "");
-      setMaxTokens(config.kb_context_max_tokens || 4000);
+      setMaxTokens(config.kb_context_max_tokens || DEFAULT_MAX_TOKENS);
     } catch (err: unknown) {
       setConfigError((err as Error).message);
     } finally {
@@ -99,9 +103,15 @@ export function ResearchPage() {
       {/* Global Config Controls */}
       <div style={{ ...css.card, marginBottom: 20 }}>
         <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 4px" }}>Global Research Config</h3>
+        {/* Only the legacy {KB_CONTEXT} path in messageRouter.ts reads these keys, and the
+            shipped prompt uses {CONTEXT}: say so rather than imply they always apply. */}
         <p style={{ fontSize: 12, color: "var(--fg2)", margin: "0 0 16px" }}>
-          Controls how Son of Steve uses the research pipeline for chat and Slack KB context
-          injection. These settings are persisted in{" "}
+          Applies only when the system prompt uses the older{" "}
+          <code style={{ fontSize: 11 }}>{"{KB_CONTEXT}"}</code> placeholder instead of{" "}
+          <code style={{ fontSize: 11 }}>{"{CONTEXT}"}</code>. The default prompt uses{" "}
+          <code style={{ fontSize: 11 }}>{"{CONTEXT}"}</code>, which unified context assembly fills
+          (its budget is <code style={{ fontSize: 11 }}>SOS_CONTEXT_MAX_TOKENS</code>), so these
+          settings have no effect with it. Saved in{" "}
           <code style={{ fontSize: 11 }}>routing-config.yaml</code>.
         </p>
 
@@ -150,7 +160,7 @@ export function ResearchPage() {
                   }}
                 />
                 <div style={{ fontSize: 11, color: "var(--fg2)", marginTop: 4 }}>
-                  Token budget for KB context in LLM calls
+                  Token budget for {"{KB_CONTEXT}"} (default {DEFAULT_MAX_TOKENS.toLocaleString()})
                 </div>
               </div>
             </div>

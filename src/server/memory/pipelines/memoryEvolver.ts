@@ -139,8 +139,8 @@ export async function evolveMemory(
 
       const response = await llm.chat(
         [
-          { role: "system", content: prompt },
-          { role: "user", content: "Analyze the neighbors and return decisions." },
+          { role: "system", content: prompt.system },
+          { role: "user", content: prompt.user },
         ],
         { json_mode: true },
       );

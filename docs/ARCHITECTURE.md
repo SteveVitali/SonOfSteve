@@ -142,7 +142,7 @@ A React + Vite SPA that calls `/api/web/*` endpoints. Authenticated via the same
 - **Workers** — live worker health dashboard with per-loop status, spawn new workers, shutdown, live log terminal with Claude output streaming via SSE
 - **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (cached PRs with filtering by scope, repo, author, status), **Contributions** (charts and leaderboards, team/member browser), **Sync** (backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (in-browser YAML editor for the repo registry), and **Settings** (org, team, history depth, sync intervals, token validation)
 - **Knowledge** — create/manage knowledge bases, upload documents or folders (with real-time per-file progress), test semantic search in the KBPlayground, configure scopes and chunking parameters, **RAPTOR tree** visualization (build/rebuild indices, interactive cluster hierarchy explorer)
-- **Research** — global research config controls (chat/Slack strategy, max context tokens persisted to routing-config.yaml), **Research Playground** (run queries with simple/deep/agent strategies, real-time NDJSON-streamed pipeline timeline, model selector), **Strategy Comparison** (all strategies side by side on one query), **Research History** (paginated session browser with timeline drill-down), and per-job **Research Audit** sections on the Jobs detail page
+- **Research** — global research config controls (chat/Slack strategy, max context tokens persisted to routing-config.yaml), **Research Playground** (run queries with simple/deep/agent strategies, real-time NDJSON-streamed pipeline timeline, model selector), **Strategy Comparison** (all strategies side by side on one query), and **Research History** (paginated session browser with timeline drill-down)
 - **Memory** — browse and search persistent memories (facts, reflections, user profiles), view interaction episodes with extracted memories and feedback signals, manually edit or invalidate memories, trigger reflection, and edit memory system configuration
 - **Routing** — visual editor for the YAML-driven routing config: structured parameter editing, type-aware execution editors for all 14 execution types, reply template management, with a raw YAML fallback view
 - **Models** — view and override model assignments for all roles (routing, titleGeneration, research, raptorSummarization, embedding, imageGeneration, memory, context) with autocomplete from available models
@@ -570,7 +570,7 @@ son-of-steve/
 │   ├── worker/                # sos-worker process
 │   │   ├── index.ts           # Entry point: register, start loops, connect WS
 │   │   ├── config.ts          # Environment variable parsing
-│   │   ├── apiClient.ts       # Typed HTTP client for server API (KB search, research pipeline w/ NDJSON streaming)
+│   │   ├── apiClient.ts       # Typed HTTP client for the server's worker API (jobs, events, worker status, unified context, Slack threads)
 │   │   ├── poller.ts          # Poll → claim → report status → execute → repeat
 │   │   ├── heartbeat.ts       # Interval-based lease extension manager
 │   │   ├── events.ts          # Event emission helper
@@ -613,7 +613,7 @@ son-of-steve/
 │           │   └── AppDataContext.tsx  # Shared state + polling (jobs, PRs, workers, etc.)
 │           └── components/
 │               ├── chat/          # ChatsList, ChatDetail (with inline image rendering)
-│               ├── jobs/          # JobsList, JobDetail (incl. ResearchAudit), JobRow, etc.
+│               ├── jobs/          # JobsList, JobDetail, JobRow, etc.
 │               ├── kb/            # KBList, KBDetail, KBPlayground, kbShared, ResearchPlayground, ResearchTimeline, ResearchHistory, RaptorStatus, RaptorTree, StrategyComparison
 │               ├── github/        # GitHubPage, GitHubPrsView, GitHubContributionsView, GitHubSyncDashboard, GitHubSettingsView, TeamMemberRoster
 │               ├── workers/       # WorkersList, WorkerCard, WorkerDetail, SpawnWorkerModal

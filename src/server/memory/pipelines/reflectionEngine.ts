@@ -192,8 +192,8 @@ async function generateReflections(
   try {
     const response = await llm.chat(
       [
-        { role: "system", content: prompt },
-        { role: "user", content: "Generate reflections from this cluster of interactions." },
+        { role: "system", content: prompt.system },
+        { role: "user", content: prompt.user },
       ],
       { json_mode: true },
     );
@@ -334,8 +334,8 @@ async function synthesizeUserProfile(owner: string, config: MemoryConfig): Promi
   try {
     const response = await llm.chat(
       [
-        { role: "system", content: prompt },
-        { role: "user", content: "Synthesize the user profile from these memories." },
+        { role: "system", content: prompt.system },
+        { role: "user", content: prompt.user },
       ],
       {},
     );

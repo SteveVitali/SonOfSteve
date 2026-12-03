@@ -22,7 +22,8 @@ vi.mock("./embeddings.js", () => ({
   }),
 }));
 
-vi.mock("./raptor/treeBuilder.js", () => ({
+vi.mock("./raptor/treeBuilder.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./raptor/treeBuilder.js")>()),
   buildRaptorTree: vi.fn().mockResolvedValue(undefined),
   scheduleRaptorBuild: vi.fn(),
 }));
@@ -30,13 +31,17 @@ vi.mock("./raptor/treeBuilder.js", () => ({
 import { closeFTSStore, initFTSStore, searchFTS } from "./ftsStore.js";
 import type { StagedFile } from "./ingestion.js";
 import { ensureKBDocumentIndexes, ensureKBIndexes, findKB, listDocuments } from "./kbRepo.js";
-import { createKnowledgeBase, ingestIntoKBWithJob } from "./kbService.js";
+import { createKnowledgeBase, ingestIntoKBWithJob, removeDocument } from "./kbService.js";
+import { scheduleRaptorBuild } from "./raptor/treeBuilder.js";
 import { ensureUploadJobIndexes, getUploadJob } from "./uploadRepo.js";
 import {
+  addToKBTable,
   closeVectorStore,
   countDocumentRows,
   countKBTableRows,
   initVectorStore,
+  listKBRecordsAtLevel,
+  searchKBTable,
 } from "./vectorStore.js";
 
 let mongod: MongoMemoryServer;
@@ -203,5 +208,49 @@ describe("re-uploading a document replaces it", () => {
 
     await expect(ingestIntoKBWithJob("missing-kb", [orphan])).rejects.toThrow(/not found/);
     expect(existsSync(orphan.path)).toBe(false);
+  });
+});
+
+describe("removing a document", () => {
+  it("drops the KB's RAPTOR summaries at once and schedules a rebuild", async () => {
+    const kb = await createKnowledgeBase({
+      name: "Remove test",
+      description: "",
+      owner: "default",
+      scopes: ["chat"],
+      chunk_size: 64,
+      chunk_overlap: 0,
+    });
+    await runJob(kb.kb_id, [
+      stage("secret.md", sections("passphrase", 2)),
+      stage("keep.md", sections("lyrebird", 2)),
+    ]);
+    // A summary that quotes the document, stored the way a RAPTOR build stores one.
+    await addToKBTable(kb.kb_id, [
+      {
+        id: "summary-1",
+        kb_id: kb.kb_id,
+        source_file: "__raptor_L1__",
+        content: "Summary: the passphrase is swordfish.",
+        vector: [1, 1, 1, 0.5],
+        section: "RAPTOR Level 1 Summary",
+        page: 0,
+        file_path: "",
+        parent_dir: "",
+        created_at: new Date().toISOString(),
+        level: 1,
+        children_ids: "[]",
+      },
+    ]);
+    vi.mocked(scheduleRaptorBuild).mockClear();
+
+    await expect(removeDocument(kb.kb_id, "secret.md")).resolves.toBe(true);
+
+    // Gone from search now, not only after the rebuild.
+    const hits = await searchKBTable(kb.kb_id, [1, 1, 1, 0.5], 100);
+    expect(hits.some((h) => h.content.includes("swordfish"))).toBe(false);
+    expect(await listKBRecordsAtLevel(kb.kb_id, 1, 100)).toEqual([]);
+    expect(await countDocumentRows(kb.kb_id, "keep.md")).toBe(2);
+    expect(scheduleRaptorBuild).toHaveBeenCalledWith(kb.kb_id, expect.any(Function));
   });
 });
