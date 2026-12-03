@@ -93,7 +93,7 @@ export async function buildMemoryContext(
  * Build the {USER_CONTEXT} string by fetching the user_profile memory note.
  *
  * 1. Direct MongoDB lookup for user_profile memory note
- * 2. Format as the profile content string
+ * 2. Wrap the profile content as untrusted data
  * 3. Return empty string if no profile exists
  */
 export async function buildUserContext(owner: string): Promise<string> {
@@ -109,7 +109,12 @@ export async function buildUserContext(owner: string): Promise<string> {
 
     const profile = memories[0];
     log.debug("User context built", { owner, profileId: profile.memory_id });
-    return profile.content;
+    // The profile is LLM output synthesized from memories and bot replies, which
+    // can carry text from other people: mark it as data, as memories are.
+    return wrapUntrustedContext(
+      profile.content,
+      "the user's profile, generated from memories and past conversations",
+    );
   } catch (err) {
     log.warn("Failed to build user context", { error: (err as Error).message });
     return "";
