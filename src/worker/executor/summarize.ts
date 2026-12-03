@@ -11,6 +11,7 @@ export function stripPrLines(text: string): string {
 
 export function buildResultSummary(
   worktreePath: string,
+  baseBranch: string,
   claudeSummary: string,
   checksSummary: string,
   _prUrl?: string,
@@ -21,7 +22,7 @@ export function buildResultSummary(
   // already shows it via job.pr_urls, so including it in the summary
   // would duplicate the link.
 
-  const diff = getDiffStats(worktreePath);
+  const diff = getDiffStats(worktreePath, baseBranch);
   if (diff) {
     lines.push("Changes:");
     lines.push(diff.slice(0, 500));

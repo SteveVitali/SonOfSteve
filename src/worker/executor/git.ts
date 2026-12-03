@@ -32,10 +32,14 @@ export function hasUnpushedCommits(worktreePath: string, branch: string): boolea
   }
 }
 
+export function headSha(worktreePath: string): string {
+  return git(["rev-parse", "HEAD"], { cwd: worktreePath });
+}
+
 export function commitAll(worktreePath: string, message: string): string {
   git(ADD_ALL, { cwd: worktreePath });
   git(["commit", "-m", message], { cwd: worktreePath });
-  const sha = git(["rev-parse", "HEAD"], { cwd: worktreePath });
+  const sha = headSha(worktreePath);
   log.info("Committed", { sha, message });
   return sha;
 }
@@ -53,11 +57,18 @@ export function getCommitSummary(worktreePath: string): string {
   }
 }
 
-export function getDiff(worktreePath: string): string {
+/**
+ * Everything the job has changed since it branched: the agent's own commits
+ * (it often commits its work itself) plus uncommitted work. Stages everything
+ * first so new files count.
+ */
+export function getBranchDiff(worktreePath: string, baseBranch: string): string {
   try {
-    // Stage everything first so we diff all changes (tracked + untracked)
     git(ADD_ALL, { cwd: worktreePath });
-    return git(["diff", "--cached"], { cwd: worktreePath });
+    const base = git(["merge-base", `origin/${assertSafeRef(baseBranch, "base branch")}`, "HEAD"], {
+      cwd: worktreePath,
+    });
+    return git(["diff", "--cached", base], { cwd: worktreePath });
   } catch {
     return "";
   }
@@ -72,9 +83,15 @@ export function getDiffVsBase(worktreePath: string, baseBranch: string): string 
   }
 }
 
-export function getDiffStats(worktreePath: string): string {
+/**
+ * Files changed on the branch since it left the base branch. The branch can end
+ * with several commits (the agent's, the review's, CI fixes), so `HEAD~1` would
+ * show only the last one.
+ */
+export function getDiffStats(worktreePath: string, baseBranch: string): string {
   try {
-    return git(["diff", "--stat", "HEAD~1", "HEAD"], { cwd: worktreePath });
+    const range = `origin/${assertSafeRef(baseBranch, "base branch")}...HEAD`;
+    return git(["diff", "--stat", range], { cwd: worktreePath });
   } catch {
     return "";
   }

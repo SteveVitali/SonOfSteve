@@ -75,7 +75,7 @@ describe("runJob (real git, fake claude and gh)", () => {
     };
   }
 
-  function writeRegistry(extra = ""): string {
+  function writeRegistry(extra = "", lint = ["node", "-e", "process.exit(0)"]): string {
     const file = path.join(fake.dir, "registry.yaml");
     writeFileSync(
       file,
@@ -84,7 +84,7 @@ describe("runJob (real git, fake claude and gh)", () => {
     clone: ${JSON.stringify(remote)}
     default_branch: main
     commands:
-      lint: ["node", "-e", "process.exit(0)"]
+      lint: ${JSON.stringify(lint)}
 ${extra}`,
     );
     return file;
@@ -228,6 +228,62 @@ ${extra}`,
     await run(makeApi(), { title: "Fix the greeting typo" });
     const [create] = ghCalls("pr", "create");
     expect(create.argv[create.argv.indexOf("--title") + 1]).toBe("sos: Fix the greeting typo");
+  });
+
+  describe("when an agent commits its own work", () => {
+    // The agent's sandbox doesn't get the test's Git identity or config.
+    const agentCommit = (message: string) =>
+      `{ const cp = require("node:child_process"); cp.execFileSync("git", ["add", "-A"]); cp.execFileSync("git", ["-c", "user.name=Agent", "-c", "user.email=agent@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", ${JSON.stringify(message)}]); }`;
+    const lintRuns = () => path.join(fake.dir, "lint-runs");
+    const countingLint = () => [
+      "node",
+      "-e",
+      `require("node:fs").appendFileSync(${JSON.stringify(lintRuns())}, "x")`,
+    ];
+
+    it("still runs the checks and reviews the committed change", async () => {
+      const reviewPrompt = path.join(fake.dir, "review-prompt.md");
+      installClaude(
+        fake,
+        `if (stdin.includes("# Self-Review")) fs.writeFileSync(${JSON.stringify(reviewPrompt)}, stdin);
+else { ${edit} ${agentCommit("agent: fix greeting")} }
+${succeed}`,
+      );
+      const api = makeApi();
+      await run(api, {}, writeRegistry("", countingLint()));
+
+      expect(api.fail).not.toHaveBeenCalled();
+      expect(readFileSync(lintRuns(), "utf8")).toBe("x");
+      const checks = api.sendEvent.mock.calls.find((c) => c[2] === "LOCAL_CHECKS_FINISHED");
+      expect(checks?.[3]).toMatchObject({ ok: true });
+      expect(checks?.[3].summary).not.toBe("Checks skipped");
+      // The review saw the agent's commit, not an empty working tree.
+      expect(readFileSync(reviewPrompt, "utf8")).toContain("+hello, world");
+      expect(api.awaitApproval.mock.calls[0][2].metrics.claude.total_cost_usd).toBeCloseTo(0.04);
+      expect(git(remote, "show", `${remoteBranches()[0]}:greeting.txt`)).toBe("hello, world");
+    });
+
+    it("re-runs the checks when the review commits its fix itself", async () => {
+      installClaude(
+        fake,
+        `if (stdin.includes("# Self-Review")) { fs.writeFileSync("CHANGES.md", "- Fixed the greeting\\n"); ${agentCommit("review: add a changelog entry")} }
+else { ${edit} ${agentCommit("agent: fix greeting")} }
+${succeed}`,
+      );
+      const api = makeApi();
+      await run(api, {}, writeRegistry("", countingLint()));
+
+      expect(api.fail).not.toHaveBeenCalled();
+      expect(readFileSync(lintRuns(), "utf8")).toBe("xx");
+      const [branch] = remoteBranches();
+      expect(git(remote, "show", `${branch}:greeting.txt`)).toBe("hello, world");
+      expect(git(remote, "show", `${branch}:CHANGES.md`)).toBe("- Fixed the greeting");
+      // The summary's file stats cover the whole branch, not just the review's commit.
+      const summary: string = api.awaitApproval.mock.calls[0][2].result_summary;
+      expect(summary).toContain("greeting.txt");
+      expect(summary).toContain("CHANGES.md");
+      expect(summary).toContain("2 files changed");
+    });
   });
 
   it("finishes without a PR when the agent changes nothing", async () => {

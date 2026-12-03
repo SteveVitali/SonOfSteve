@@ -228,7 +228,7 @@ This means there is **no single point of failure** for job execution — as long
    d. Writes attachments to .sonofsteve/attachments/ in worktree
    e. Writes prompt, runs Claude Code CLI
    f. Runs lint/tests per registry config
-   g. Runs self-review: feeds diff through Claude as a Staff Engineer reviewer, fixes issues
+   g. Runs self-review: feeds the branch's diff (uncommitted work and any commits the agent made itself) through Claude as a Staff Engineer reviewer, fixes issues
    h. Commits, pushes, creates PR via gh CLI
    i. Polls CI via gh pr checks
    j. If CI fails and ci_fix=on, runs bounded fix loop (max N attempts)

@@ -18,7 +18,15 @@ import {
   runClaudeReview,
 } from "./claude.js";
 import { LeaseAbortedError, RequeueError } from "./errors.js";
-import { commitAll, getDiff, hasChanges, hasNewCommits, hasUnpushedCommits, push } from "./git.js";
+import {
+  commitAll,
+  getBranchDiff,
+  hasChanges,
+  hasNewCommits,
+  hasUnpushedCommits,
+  headSha,
+  push,
+} from "./git.js";
 import { createPr, detectExistingPr, isPrDraft } from "./pr.js";
 import { loadRegistry } from "./repoRegistry.js";
 import { resolveRepo } from "./repoResolver.js";
@@ -401,74 +409,69 @@ export async function runJob(
       prIsDraft = isPrDraft(worktreePath, branch);
       await events.emit("PR_CREATED", { url: prUrl, claude_created: true, draft: prIsDraft });
     } else {
-      // 6) Run local checks (only if there are uncommitted changes to validate)
+      // 6) Run local checks. They run whether or not the agent committed its
+      // work itself: they're the worker's evidence, not the agent's say-so.
       const testLevel = job.test_level || config.testLevelDefault;
-      if (uncommitted) {
-        t0 = Date.now();
-        await events.emit("LOCAL_CHECKS_STARTED", { level: testLevel });
-        checks = await runLocalChecks(worktreePath, repo.commands, testLevel);
-        durations.local_checks_ms = Date.now() - t0;
-        await events.emit("LOCAL_CHECKS_FINISHED", {
-          ok: checks.ok,
-          summary: checks.summary.slice(0, 500),
-        });
-        checkTimeout();
+      t0 = Date.now();
+      await events.emit("LOCAL_CHECKS_STARTED", { level: testLevel });
+      checks = await runLocalChecks(worktreePath, repo.commands, testLevel);
+      durations.local_checks_ms = Date.now() - t0;
+      await events.emit("LOCAL_CHECKS_FINISHED", {
+        ok: checks.ok,
+        summary: checks.summary.slice(0, 500),
+      });
+      checkTimeout();
 
-        if (!checks.ok && config.requireLocalTestsBeforePr) {
-          // One local fix attempt with Claude
-          log.info("Local checks failed, attempting fix", { task_id: job.task_id });
-          const fixResult = await runClaude(
-            worktreePath,
-            `Fix the following failures:\n${checks.summary}`,
-            repo,
-            undefined,
-            undefined,
-            leaseSignal,
+      if (!checks.ok && config.requireLocalTestsBeforePr) {
+        // One local fix attempt with Claude
+        log.info("Local checks failed, attempting fix", { task_id: job.task_id });
+        const fixResult = await runClaude(
+          worktreePath,
+          `Fix the following failures:\n${checks.summary}`,
+          repo,
+          undefined,
+          undefined,
+          leaseSignal,
+        );
+        if (fixResult.success) {
+          checks = await runLocalChecks(worktreePath, repo.commands, testLevel);
+        }
+        if (!checks.ok) {
+          throw new Error(
+            `Local checks failed after fix attempt:\n${checks.summary.slice(0, 1000)}`,
           );
-          if (fixResult.success) {
-            checks = await runLocalChecks(worktreePath, repo.commands, testLevel);
-          }
-          if (!checks.ok) {
-            throw new Error(
-              `Local checks failed after fix attempt:\n${checks.summary.slice(0, 1000)}`,
-            );
-          }
         }
       }
 
-      // 7) Self-review (only if there are uncommitted changes to review)
-      if (uncommitted || hasChanges(worktreePath)) {
-        t0 = Date.now();
-        await events.emit("SELF_REVIEW_STARTED", {});
-        const diff = getDiff(worktreePath);
-        if (diff) {
-          const reviewResult = await runClaudeReview(worktreePath, repo, diff, leaseSignal);
-          claudeSessions.push(toClaudeSession(reviewResult, "review"));
-          durations.self_review_ms = Date.now() - t0;
-          await events.emit("SELF_REVIEW_FINISHED", {
-            success: reviewResult.success,
-            summary: reviewResult.summary.slice(0, 1000),
-          });
+      // 7) Self-review of everything the job changed, committed or not
+      t0 = Date.now();
+      await events.emit("SELF_REVIEW_STARTED", {});
+      const diff = getBranchDiff(worktreePath, repo.default_branch);
+      if (diff) {
+        const headBeforeReview = headSha(worktreePath);
+        const reviewResult = await runClaudeReview(worktreePath, repo, diff, leaseSignal);
+        claudeSessions.push(toClaudeSession(reviewResult, "review"));
+        durations.self_review_ms = Date.now() - t0;
+        await events.emit("SELF_REVIEW_FINISHED", {
+          success: reviewResult.success,
+          summary: reviewResult.summary.slice(0, 1000),
+        });
 
-          // Re-run local checks after review changes
-          if (reviewResult.success && hasChanges(worktreePath)) {
-            const postReviewChecks = await runLocalChecks(worktreePath, repo.commands, testLevel);
-            if (!postReviewChecks.ok) {
-              log.warn("Post-review local checks failed", {
-                summary: postReviewChecks.summary.slice(0, 300),
-              });
-            }
+        // Re-run local checks if the review changed anything, committed or not
+        const reviewChanged =
+          hasChanges(worktreePath) || headSha(worktreePath) !== headBeforeReview;
+        if (reviewResult.success && reviewChanged) {
+          const postReviewChecks = await runLocalChecks(worktreePath, repo.commands, testLevel);
+          if (!postReviewChecks.ok) {
+            log.warn("Post-review local checks failed", {
+              summary: postReviewChecks.summary.slice(0, 300),
+            });
           }
-        } else {
-          await events.emit("SELF_REVIEW_FINISHED", {
-            success: true,
-            summary: "No diff to review",
-          });
         }
       } else {
         await events.emit("SELF_REVIEW_FINISHED", {
           success: true,
-          summary: "Skipped (Claude already committed)",
+          summary: "No diff to review",
         });
       }
       checkTimeout();
@@ -649,7 +652,13 @@ export async function runJob(
           timeoutMinutes: CI_TIMEOUT_MINUTES,
         });
     const resultSummary = [
-      buildResultSummary(worktreePath, claudeResult.summary, checks.summary, prUrl),
+      buildResultSummary(
+        worktreePath,
+        repo.default_branch,
+        claudeResult.summary,
+        checks.summary,
+        prUrl,
+      ),
       warning,
     ]
       .filter(Boolean)
