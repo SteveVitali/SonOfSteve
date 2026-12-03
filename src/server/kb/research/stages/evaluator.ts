@@ -11,6 +11,7 @@ import type {
   EvaluationResult,
   ResearchConfig,
 } from "../../../../shared/researchTypes.js";
+import { wrapUntrustedContext } from "../../../../shared/untrusted.js";
 import type { StepRecorder } from "../auditLog.js";
 import type { LLMClient } from "../llmClient.js";
 
@@ -72,7 +73,9 @@ export async function runEvaluator(
     })
     .join("\n\n");
 
-  const userMessage = `Question: ${query}\n\nResults:\n${resultsBlock}`;
+  // Chunk text is document content, not instructions: wrap it (the [n] labels too,
+  // which the model still returns as "index").
+  const userMessage = `Question: ${query}\n\nResults:\n${wrapUntrustedContext(resultsBlock, "knowledge base documents")}`;
 
   const response = await llm.chat(
     [
@@ -168,7 +171,7 @@ export async function runEvaluator(
             { role: "system", content: REFORMULATE_PROMPT },
             {
               role: "user",
-              content: `Question: ${query}\n\nPoor results:\n${incorrectSummaries}`,
+              content: `Question: ${query}\n\nPoor results:\n${wrapUntrustedContext(incorrectSummaries, "knowledge base documents")}`,
             },
           ],
           { json_mode: true },

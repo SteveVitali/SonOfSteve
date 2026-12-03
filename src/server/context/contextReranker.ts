@@ -12,6 +12,7 @@
 
 import { createLogger } from "../../shared/logger.js";
 import { getModelForRole } from "../../shared/modelConfig.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import type { ContextConfig } from "./contextConfig.js";
 import type { ContextItem, RerankerResult, Sufficiency } from "./contextTypes.js";
 
@@ -45,11 +46,13 @@ function buildRerankerUserPrompt(query: string, items: ContextItem[], maxChars: 
     candidateLines.push(`[${i}] (${tags.join(", ")})\n${truncatedContent}\n---`);
   }
 
+  // Candidates are KB chunks and memories, which can carry text written by other
+  // people: mark them as data so the evaluator doesn't act on requests inside them.
   return `## Query
 ${query}
 
 ## Candidates
-${candidateLines.join("\n")}
+${wrapUntrustedContext(candidateLines.join("\n"))}
 
 ## Tasks
 1. Rank candidates by usefulness for answering this query.

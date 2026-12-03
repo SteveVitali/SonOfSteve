@@ -125,12 +125,14 @@ export async function listMemoryNotes(params?: {
   limit?: number;
   offset?: number;
   tag?: string;
+  include_invalidated?: boolean;
 }): Promise<{ memories: MemoryNote[]; total: number }> {
   const qs = new URLSearchParams();
   if (params?.type) qs.set("type", params.type);
   if (params?.limit) qs.set("limit", String(params.limit));
   if (params?.offset) qs.set("offset", String(params.offset));
   if (params?.tag) qs.set("tag", params.tag);
+  if (params?.include_invalidated) qs.set("include_invalidated", "true");
   return request("GET", `/memory/memories?${qs.toString()}`);
 }
 
@@ -205,4 +207,9 @@ export async function updateMemoryConfig(
   overrides: Partial<MemoryConfig>,
 ): Promise<{ config: MemoryConfig }> {
   return request("PUT", "/memory/config", overrides);
+}
+
+/** Drop every saved override; returns the env-default config. */
+export async function resetMemoryConfig(): Promise<{ config: MemoryConfig }> {
+  return request("DELETE", "/memory/config");
 }

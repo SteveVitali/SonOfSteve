@@ -74,6 +74,6 @@ export interface AssembleContextParams {
   scopes: KBScope[];
   /** Shared token budget for the final context string. Default: 3500. */
   maxTokens?: number;
-  /** Whether to allow automatic escalation to deep research. Default: true. */
+  /** Whether to allow automatic escalation to deep research. Default: true. Capped by SOS_CONTEXT_DEEP_ENABLED. */
   allowDeepEscalation?: boolean;
 }
