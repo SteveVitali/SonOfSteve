@@ -351,7 +351,7 @@ When an archive is uploaded again, documents named `<archive>/…` that are not 
 2. **Paragraphs.** Split each section on blank lines (`/\n\s*\n/`).
 3. **Merge.** Join paragraphs with a blank line while the result stays within `chunk_size`.
 4. **Sentences.** A paragraph longer than `chunk_size` is split after `.`, `!` or `?` followed by whitespace (`/(?<=[.!?])\s+/`), and the sentences are merged the same way.
-5. **Fixed windows.** A single sentence longer than `chunk_size` is cut into windows of `chunk_size × 4` characters that start every `(chunk_size − chunk_overlap) × 4` characters. The last window carries over and can merge with the next paragraph.
+5. **Fixed windows.** A single sentence longer than `chunk_size` is cut into windows of `chunk_size × 4` characters that start every `(chunk_size − chunk_overlap) × 4` characters. The last window carries over and can merge with the next sentence or paragraph.
 
 Each chunk is trimmed, and runs of three or more newlines become two.
 
@@ -393,7 +393,7 @@ Authorization: Bearer <key>
 | `SOS_EMBEDDING_PROVIDER` | `openai` | Read and logged; `openai` and `openai_compatible` behave the same |
 
 - **Batching.** Up to 2,048 inputs per request, sent one batch after another. Results are put back in input order by their `index`. Each request times out after 60 s. There is no retry, backoff or token budget ([Known limits](#known-limits)).
-- **Dimensions.** The vector length is whatever the API returns. A table of known models (`text-embedding-3-small` 1536, `text-embedding-3-large` 3072, `text-embedding-ada-002` 1536, Titan v2 1024, otherwise 1536 or `SOS_EMBEDDING_DIMENSIONS`) is used only for logging. Models trained with [Matryoshka Representation Learning](https://arxiv.org/abs/2205.13147) can be asked for fewer dimensions with little loss.
+- **Dimensions.** The vector length is whatever the API returns. The logged length is `SOS_EMBEDDING_DIMENSIONS` when set, else from a table of known models (`text-embedding-3-small` 1536, `text-embedding-3-large` 3072, `text-embedding-ada-002` 1536, Titan v2 1024), else 1536; nothing else reads it. Models trained with [Matryoshka Representation Learning](https://arxiv.org/abs/2205.13147) can be asked for fewer dimensions with little loss.
 - **Calls.** One request per document per 2,048 chunks at upload, one per search query, and one per RAPTOR level. The memory system uses the same provider.
 - **Caching.** The provider is created once per process. A new embedding model, whether set in the environment or on the Models page, takes effect after a restart.
 
@@ -638,7 +638,7 @@ Re-uploading a changed document doesn't discard summaries: the previous version'
 | `build_started_at` | Start of the running build |
 | `error_message` | Why the last build failed |
 
-`GET /api/web/kb/:id/raptor/status` returns `{ status }`, or `{ built: false, levels: 0, nodes_per_level: {}, total_nodes: 0 }` for a KB that never had a build. `GET /api/web/kb` adds a `raptor_status` map for all KBs.
+`GET /api/web/kb/:id/raptor/status` returns `{ status }`, with `status` set to `{ built: false, levels: 0, nodes_per_level: {}, total_nodes: 0 }` for a KB that never had a build. `GET /api/web/kb` adds a `raptor_status` map for all KBs.
 
 `GET /api/web/kb/:id/raptor/tree` returns the nodes for the tree viewer: up to 10,000 summary rows, plus the level 0 chunks that level 1 summaries point to (from a scan of up to 10,000 chunks), each with `id`, `level`, `children_ids` (parsed), `content`, `source_file` and `section`.
 
@@ -803,7 +803,7 @@ All web routes are under `/api/web/kb` and use the web UI's authentication; work
 | `POST /api/worker/kb/search` | Cross-KB search (scopes required) | `knowledge` |
 | `GET /api/web/images/:id` | A generated image (no authentication) | |
 
-The research routes (`/api/web/kb/research…`, `/api/worker/kb/research`) need the `research` capability and are described in [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md).
+`POST /api/web/kb/research` and `POST /api/worker/kb/research` need the `research` capability; the session history routes (`GET /api/web/kb/research/sessions…`) need none. All are described in [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md).
 
 ## Web UI
 
@@ -815,7 +815,7 @@ The **Knowledge** tab (`/knowledge`) lists KBs:
 
 A KB's page (`/knowledge/:id`) has:
 
-- The enabled badge (click to toggle) and **Edit Settings**: name, description, scopes, chunk size, chunk overlap, max chunks per query and min score.
+- The enabled badge (click to toggle) and a **Settings** button that opens **Edit Settings**: name, description, scopes, chunk size, chunk overlap, max chunks per query and min score.
 - **Upload**: drag and drop, or files or a folder from a menu. Per-file status comes from the NDJSON stream and from polling the job every 2 s, which also picks up a running upload after a reload.
 - **Keyword Index**: FTS status, and Build or Rebuild with streamed progress.
 - **RAPTOR Index**: status, live progress (phase, level, clusters done, elapsed time, polled every 2 s while building), the last error, and Build or Rebuild. The buttons send no config.
@@ -849,7 +849,7 @@ Result cards show the retrieval source (vector, keyword or both, with ranks), th
 - `#` comment lines in code and config files are treated as Markdown headings: cut from the chunk and kept only as the latest `Section:`. (I-KB6)
 - Cross-KB search admits a KB only through its vector probe, so an exact keyword match in a KB whose best vector hit is under the threshold is never returned. (I-KB7)
 - A document's chunks are embedded in requests of up to 2,048 inputs with no token budget, retry or backoff, so a large file can exceed a provider's per-request limit. (I-KB9)
-- The `.env`, `.gitignore`, `.dockerignore`, `.editorconfig` and `.R` entries in the extension list can never match, and two code comments describe behaviour the code doesn't have. (I-KB10)
+- The `.env`, `.gitignore`, `.dockerignore` and `.editorconfig` entries in the extension list never match the dotfiles they name (`extname(".env")` is empty; only names like `app.env` match), the `.R` entry can never match after lowercasing, and two code comments describe behaviour the code doesn't have. (I-KB10)
 - Vector searches rely on LanceDB adding `_distance` to results on its own; if it stops, every similarity becomes 0 and thresholds fail silently. (I-KB11)
 - Re-uploading a changed document keeps its old RAPTOR summaries until the rebuild runs. (I-NEW-reupload)
 

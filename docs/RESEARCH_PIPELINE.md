@@ -258,7 +258,7 @@ export interface ExpandedQuery {
 
 Retrieval ([`retriever.ts`](../src/server/kb/research/stages/retriever.ts)) searches every enabled KB in scope for every expanded query.
 
-1. List enabled KBs whose scopes include `all` or any requested scope (`listEnabledKBsByScope`), filtered by `owner` when one is given. Only the web route can pass an owner.
+1. List enabled KBs whose scopes include `all` or any requested scope (`listEnabledKBsByScope`), filtered by `owner` when one is given. Only the web route and the retrieval eval pass an owner.
 2. For each query, then for each KB, one at a time:
    1. Probe: a vector-only search with limit 1. Skip the KB for this query if the top hit's similarity is below `min_similarity_score`.
    2. Run `hybridSearch(kb, vector, text, max_chunks_per_query, { minSimilarityScore })`. It takes the top 25 vector hits and the top 25 FTS5 BM25 hits, drops vector hits below the threshold, fuses the two lists with RRF (k = 60) and returns up to `max_chunks_per_query` results, each tagged `vector`, `keyword` or `both`. Keyword-only hits aren't held to the threshold. Details: [KNOWLEDGE_BASES.md](KNOWLEDGE_BASES.md#hybrid-search).
@@ -370,7 +370,7 @@ if (retrievalCalls >= config.max_retrieval_calls) throw new BudgetExhaustedError
 if (elapsed >= config.max_wall_time_ms) throw new BudgetExhaustedError("wall_time");
 ```
 
-`BudgetExhaustedError` isn't a failure: the runner synthesizes from whatever it has accumulated, sets the status to `budget_exhausted`, saves the session and returns a normal result. If it stopped between retrieval and evaluation, the context holds unevaluated chunks in RRF order with their raw scores. Because the checks run only between stages, a single stage can go past a limit (I-R3).
+`BudgetExhaustedError` isn't a failure: the runner synthesizes from whatever it has accumulated, sets the status to `budget_exhausted`, saves the session and returns a normal result. If it stopped between retrieval and evaluation, the context holds unevaluated chunks in RRF order with their raw scores (chunks kept from an earlier round keep their LLM score). Because the checks run only between stages, a single stage can go past a limit (I-R3).
 
 A `deep` run stops at the first of:
 
@@ -421,7 +421,7 @@ Prompt sizes are bounded by the code: the rerank prompt holds up to `2 × max_ch
 
 Each call's cost comes from `computeTokenCost` in [`modelPricing.ts`](../src/shared/modelPricing.ts), from the client's configured model and the token counts the endpoint reports. The default `gpt-4.1-mini` is priced at $0.40 per million input tokens and $1.60 per million output tokens; a model the table doesn't know counts as $0.
 
-The code has no latency measurements. The UI describes the strategies as roughly 2-4 s, 5-15 s and 10-30 s. The wall-time budgets (10, 30 and 60 s) are checked only between stages, or before agent turns and tool calls, while one research LLM request can take up to 120 s before it times out.
+The UI describes the strategies as roughly 2-4 s, 5-15 s and 10-30 s. The one recorded measurement, in [`src/evals/retrieval/README.md`](../src/evals/retrieval/README.md) (100 SciFact queries, `gpt-4.1-mini`), found median latencies of 9.8 s for `simple`, 22.5 s for `deep` and 10.9 s for `agent`. The wall-time budgets (10, 30 and 60 s) are checked only between stages, or before agent turns and tool calls, while one research LLM request can take up to 120 s before it times out.
 
 ## The agent strategy
 
@@ -467,7 +467,7 @@ An unknown tool name returns `Unknown tool: <name>`. Tool errors (a failed embed
 
 ### What the session records
 
-Each turn is a `reasoning` step holding the turn's LLM call record, and each tool call is a `retrieval` step with the tool name, its arguments, and a 300-character preview of the result. Because steps are stored when they finish, a turn's tool steps appear before the turn's own step. Tool steps hold no `RetrievalRecord`, so `metrics.retrieval_calls` is 0 for agent runs (I-R1). Search results start with the untrusted-text note, so their 300-character preview shows little of the result (I-NEW-audit-preview).
+Each turn is a `reasoning` step holding the turn's LLM call record, and each tool call is a `retrieval` step with the tool name, its arguments, and a 300-character preview of the result. Because steps are stored when they finish, a turn's tool steps appear before the turn's own step. Tool steps hold no `RetrievalRecord`, so `metrics.retrieval_calls` is 0 for agent runs (I-R1). Search results open with a `Found N results` line and the untrusted-text note, so their 300-character preview shows little of the result (I-NEW-audit-preview).
 
 ## Untrusted text in research prompts
 
@@ -523,7 +523,7 @@ Request details:
 - A non-2xx response throws `Research LLM API error <status>: <body>`. Creating a client without a key throws `Research LLM API key not configured`.
 - Each call logs the model, token counts and duration. `toAuditRecord` turns a response into an `LLMCallRecord` with 500-character input and output previews.
 
-**Model roles and changes at run time.** `getResearchLLMClient()` keeps one shared client and rebuilds it whenever the `research` role resolves to a different model, so a model saved on the Models page, or an edit to `model-config.yaml` (which the server watches), applies to the next call without a restart. Key, base URL, temperature and token settings are read from the environment when a client is built. A run with `config.model` set (the playground's model field) gets its own client for that model.
+**Model roles and changes at run time.** `getResearchLLMClient()` keeps one shared client and rebuilds it whenever the `research` role resolves to a different model, so a model saved on the Models page, or an edit to `model-config.yaml` (which the server watches), applies to the next run without a restart. Key, base URL, temperature and token settings are read from the environment when a client is built. A run with `config.model` set (the playground's model field) gets its own client for that model.
 
 **Other users of the same client code.** The pipeline, the agent, `kb_search` answers and KB-enriched image prompts (chunk filtering and the rewrite) use the shared `research` client. RAPTOR summaries (`raptorSummarization` role) and the memory pipelines (`memory` role) build their own clients with `createResearchLLMClient`, so they use the same key and base URL with their own models.
 
@@ -664,7 +664,7 @@ Full request and response examples are in [API.md](API.md). Web routes are under
 | `GET /api/web/kb/research/sessions/:id` | Returns `{ session }`, or 404. |
 | `POST /api/worker/kb/research` | Runs research for a worker. Body: `query` (required), `scopes` (required array), `strategy` (default `deep`), `consumer` (stored as sent). No overrides and no owner filter. The JSON response is `{ context, chunks, metrics, session_id }`. |
 
-Both POST routes stream when the request has `Accept: text/x-ndjson`: one event per line, then a final `{"type": "result", ...}` line holding the whole `ResearchResult`, `audit` included. The web route sets `X-Accel-Buffering: no` and flushes headers at once. If the web route fails after streaming has started, it writes a final `{"type": "session_error", "error": "..."}` line (without a `session_id`) and ends the response. Without that header, the web route answers with the `ResearchResult` as JSON, and a failure is a 500 with the error message.
+Both POST routes stream when the request has `Accept: text/x-ndjson`: one event per line, then a final `{"type": "result", ...}` line holding the whole `ResearchResult`, `audit` included. Both set `X-Accel-Buffering: no`; the web route also flushes headers at once. If the web route fails after streaming has started, it writes a final `{"type": "session_error", "error": "..."}` line (without a `session_id`) and ends the response. Without that header, the web route answers with the `ResearchResult` as JSON, and a failure is a 500 with the error message.
 
 ## Web UI
 
@@ -674,7 +674,7 @@ The **Research** tab (`/research`, [`ResearchPage.tsx`](../src/ui/src/components
 
 **Research Playground** ([`ResearchPlayground.tsx`](../src/ui/src/components/kb/ResearchPlayground.tsx)). Pick a strategy (default `deep`), optionally type a research model ID (sent as `config_overrides.model`; the server drops IDs that don't match the pattern), toggle scopes (all five on by default) and run a query. The request streams NDJSON: while it runs, the card shows the current stage and running counts of `llm_call` and `retrieval` events. When it finishes, it shows the metrics, the pipeline timeline from `result.audit`, the retrieved chunks and the reasoning trace (both collapsed), and the context string in a panel labelled "Synthesized Answer", although it is the raw retrieved context, not an LLM answer (I-R6). The playground has no controls for the `enable_*` flags or budgets.
 
-**Strategy Comparison** ([`StrategyComparison.tsx`](../src/ui/src/components/kb/StrategyComparison.tsx)). Runs one query with `simple`, `deep` and `agent` in parallel, as three non-streaming requests and three sessions, and shows each one's metrics, chunk count and the first 300 characters of its context (labelled "Answer"; I-R6).
+**Strategy Comparison** ([`StrategyComparison.tsx`](../src/ui/src/components/kb/StrategyComparison.tsx)). Runs one query with `simple`, `deep` and `agent` in parallel, as three non-streaming requests and three sessions, and shows each one's metrics, chunk count and a 300-character preview of its context that expands to the whole string (labelled "Answer"; I-R6).
 
 **Research History** ([`ResearchHistory.tsx`](../src/ui/src/components/kb/ResearchHistory.tsx)). Twenty sessions per page, filterable by strategy. Each row shows status, strategy, query, duration and LLM call count; the last two are computed from the stored steps and timestamps. Clicking a row loads the session and shows its timeline.
 
@@ -725,7 +725,7 @@ End to end:
 4. **Resolved.** The query is `args.query`, else `args.question`, else `args.task_text`, else the routing reply; without one, the reply asks the user to rephrase. The strategy is the model's argument if it is a valid name, else `default_strategy`, else `simple`. Scopes come from the action, else `["chat", "all"]`. No owner is passed, so KBs aren't filtered by owner.
 5. **Run.** `researchKnowledgeBases` runs with consumer `{ type: "chat", id: "routing:<user id>" }`. If `timeout_ms` is set, the executor stops waiting after that long and treats it as a failure; the run itself carries on and is saved when it ends.
 6. **Answered.** If the run returned chunks, `synthesizeForUser` writes the answer with the shared research client and the strategy profile's `max_chunks_per_query`. If that call fails, the reply is "I found N relevant passages in the knowledge bases but couldn't write an answer from them. Please try again in a moment.", with no chunk text, file names or error text, because raw document text must not reach chat (AGENTS.md rule 7). If nothing was found, or the answer is empty, the reply says the search found nothing relevant and suggests rephrasing or checking that the KBs are enabled.
-7. **Formatted.** If `reply_template` is set, it is rendered with `answer`, `strategy`, `session_id`, `iterations`, `retrieval_calls`, `chunks_used` and `total_duration_ms` (plus `args` and `ctx`). Unless `show_trace` is false, an italic footer adds the strategy, retrieval count, chunks used, the iteration count when above 1, and the duration in seconds. A routing reply other than "On it." goes in front.
+7. **Formatted.** If `reply_template` is set, it is rendered in place of the answer or the nothing-found text, with `answer`, `strategy`, `session_id`, `iterations`, `retrieval_calls`, `chunks_used` and `total_duration_ms` (plus `args` and `ctx`). Unless `show_trace` is false, an italic footer adds the strategy, retrieval count, chunks used, the iteration count when above 1, and the duration in seconds. A routing reply other than "On it." goes in front.
 8. **Failed.** If the run throws, the reply is the `reply_error` template with `{{error}}`, or `Knowledge base search failed: <error>` without one. The shipped template includes the error message.
 
 The action logs `research:<strategy> session=<session_id>` as the action taken, so the session can be found in Research History.
@@ -738,7 +738,7 @@ On the legacy path, for every trusted chat message:
 
 - with `kb_research_strategy` set, the router runs research on the message with that strategy, scopes `["chat", "all"]` and consumer `{ type: "chat", id: "message-router" }`, and uses the `context` string;
 - without it, it runs a plain KB search;
-- the result is cut to `kb_context_max_tokens × 4` characters (default 2,000 tokens, so 8,000 characters), with `[truncated]` appended when cut;
+- the result is limited to `kb_context_max_tokens × 4` characters (default 2,000 tokens, so 8,000 characters): a research `context` is cut there with `[truncated]` appended, and plain search stops before the first result that would pass the limit;
 - the whole block is wrapped as untrusted before it goes into the prompt;
 - if research throws, it falls back to the plain search.
 
@@ -750,7 +750,7 @@ The `generate_image` executor reuses `runEvaluator` with the shared research cli
 
 ## Retrieval eval
 
-`npm run eval:retrieval -- --data <dataset>` ([`src/evals/retrieval/run.ts`](../src/evals/retrieval/run.ts)) scores keyword, vector and hybrid search and the three research strategies on a labelled dataset, with Recall@10, nDCG@10, median latency and LLM cost per query. It builds a temporary index and an in-memory MongoDB, and runs research with scopes `["all"]`. Without `--run` it only prints a cost estimate. With `--run` it runs the methods chosen with `--methods`; every method except keyword search makes billed embedding or LLM calls. Its research cost comes from `metrics.estimated_cost_usd`, so it leaves out the agent's tool calls (I-R1).
+`npm run eval:retrieval -- --data <dataset>` ([`src/evals/retrieval/run.ts`](../src/evals/retrieval/run.ts)) scores keyword, vector and hybrid search and the three research strategies on a labelled dataset, with Recall@10, nDCG@10, median latency and LLM cost per query. It builds a temporary index and, when a research strategy is chosen, an in-memory MongoDB, and runs research with scopes `["all"]` and a fixed owner. Without `--run` it only prints a cost estimate. With `--run` it runs the methods chosen with `--methods`; every method except keyword search makes billed embedding or LLM calls. Its research cost comes from `metrics.estimated_cost_usd`, so it leaves out the agent's tool calls (I-R1).
 
 ## Not built
 

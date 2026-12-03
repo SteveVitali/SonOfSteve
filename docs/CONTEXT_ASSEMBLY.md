@@ -142,7 +142,7 @@ interface ContextItem {
 |---|---|---|
 | Knowledge base | The result's `score`: similarity for vector and both-source hits, the BM25 value for keyword-only hits | `<kb_name> > <file_path or source_file>[ > <section>]` |
 | Memory, `reflection` | The composite memory score | `reflection, from N interaction(s)`, where N is the number of source episodes |
-| Memory, any other type | The composite memory score | `<memory_type>, learned <Mon D>`, from `updated_at` in the server's locale date format, no year |
+| Memory, any other type | The composite memory score | `<memory_type>, learned <Mon D>`, from `updated_at` as an en-US month and day in the server's time zone, no year |
 
 The comment on `raw_score` in [`contextTypes.ts`](../src/server/context/contextTypes.ts) says "normalized 0-1", but nothing normalizes it. KB similarity, unbounded BM25 values and the memory composite are on different scales.
 
@@ -200,8 +200,13 @@ The user wants refresh tokens rotated on every use.
 3. If insufficient, suggest 1-3 follow-up search queries that would find the missing info.
 
 Return JSON:
-{ "ranked_indices": [3, 1, 7], "dropped_indices": [2, 5], "sufficiency": "sufficient",
-  "follow_up_queries": null, "reasoning": "Brief explanation" }
+{
+  "ranked_indices": [3, 1, 7],
+  "dropped_indices": [2, 5],
+  "sufficiency": "sufficient",
+  "follow_up_queries": null,
+  "reasoning": "Brief explanation"
+}
 ```
 
 Candidates are numbered from 0 in input order: the KB items, then the memory items. Each tag line lists the source, the memory type, the KB name and the `temporal_tag`, so the KB name and memory type can appear twice. Content longer than `SOS_CONTEXT_MAX_CONTENT_CHARS_RERANKER` (800) characters is cut and ends with `…`.
@@ -214,9 +219,9 @@ Candidates are numbered from 0 in input order: the KB items, then the memory ite
 2. Indices in `ranked_indices` are kept in order if they are numbers in range and not repeated.
 3. Any index the model neither ranked nor dropped is appended in input order. Items in `dropped_indices` are left out. An index in both lists is kept.
 4. A `sufficiency` other than the three labels becomes `sufficient`.
-5. `follow_up_queries` is kept only when the verdict is `insufficient`, with empty strings removed. The prompt asks for 1 to 3, but the code doesn't cap the number.
+5. `follow_up_queries` is kept only when the verdict is `insufficient`, with blank and non-string entries removed. The prompt asks for 1 to 3, but the code doesn't cap the number.
 
-Only the ranked list and the verdict are used. The dropped list goes nowhere, and `reasoning` is logged only when escalation starts.
+Only the ranked list, the verdict and the follow-up queries are used. The dropped list is only counted in a log line, and `reasoning` is logged only when escalation starts.
 
 **How this differs from RankGPT.** The approach follows the listwise "permutation generation" of [RankGPT](https://arxiv.org/abs/2304.09542) (Sun et al., 2023): candidates get identifiers, and an LLM outputs their order in one pass. Like RankGPT's post-processing, the parser removes repeated identifiers and appends the ones the model left out. The differences:
 
@@ -279,7 +284,7 @@ The auth module issues short-lived access tokens and ...
 
 **Budget.** One budget covers both sources: `maxTokens` from the caller, else `SOS_CONTEXT_MAX_TOKENS` (3,500). Each formatted item is estimated at `ceil(characters / 4)` tokens. Items are taken in order until the next one would go over the budget; packing **stops there**, even if a later, smaller item would fit. The wrapper (about 245 characters) and the blank lines between items are not counted. If nothing was packed, `context` is `""`, not an empty wrapper.
 
-**Order.** The reranker's order, then any deep results; or raw-score order when the reranker was skipped. Nothing else is done about position. [Lost in the Middle](https://arxiv.org/abs/2307.03172) (Liu et al., 2023) found that models use information at the start and end of a long context better than in the middle; best-first order keeps the most relevant items at the start of the block.
+**Order.** The reranker's order, then any deep results; or raw-score order when the reranker was skipped or fell back. Nothing else is done about position. [Lost in the Middle](https://arxiv.org/abs/2307.03172) (Liu et al., 2023) found that models use information at the start and end of a long context better than in the middle; best-first order keeps the most relevant items at the start of the block.
 
 The serializer also returns item counts per source, which become `kb_items_used` and `memory_items_used`, and a token estimate, which the assembler doesn't use. The profile is not part of this string; the assembler returns it separately.
 
@@ -301,7 +306,7 @@ Each placeholder is replaced once, at its first occurrence. `routeMessage()` dec
 
 1. **Untrusted sender.** No assembly and no jobs lookup. `{CONTEXT}`, `{KB_CONTEXT}`, `{MEMORY_CONTEXT}` and `{USER_CONTEXT}` become `""`, and `{JOBS_CONTEXT}` becomes a "not available" note.
 2. **Trusted sender.** `assembleContext({ query, owner: senderId, scopes: ["chat", "all"] })` runs alongside the jobs lookup. Then:
-   - If assembly threw (it returns `null` to the router) or the template has no `{CONTEXT}`, the **legacy path** runs and fills `{KB_CONTEXT}`, `{MEMORY_CONTEXT}` and `{USER_CONTEXT}`. The assembled result is discarded.
+   - If assembly threw (the router's `.catch` turns it into `null`) or the template has no `{CONTEXT}`, the **legacy path** runs and fills `{KB_CONTEXT}`, `{MEMORY_CONTEXT}` and `{USER_CONTEXT}`. The assembled result is discarded. The legacy path doesn't touch `{CONTEXT}`, so after a failed assembly a template that has it sends the literal text `{CONTEXT}` to the model.
    - Otherwise the **unified path** fills `{CONTEXT}` and `{USER_CONTEXT}` and blanks `{KB_CONTEXT}` and `{MEMORY_CONTEXT}`.
 
 The legacy path, kept for older templates:
@@ -327,7 +332,7 @@ Both read paths gate on it: the assembler (Step 1) and the legacy `getMemoryCont
 - **Switching memory off in the UI** stops memory search and the profile on the next message. With memory off, only KB items remain, so the reranker and escalation don't run.
 - **Saved settings apply at once.** The UI's save calls `applyMemoryConfig()`, which replaces the in-process config; the next search uses its weights, minimum score and recency half-life ([MEMORY.md](MEMORY.md)).
 - **Switching memory on for the first time** at runtime starts the stores, if the memory capability's keys are set.
-- On the unified path the candidate limit is `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE`, and the shared token budget replaces `retrieval_max_tokens`. `retrieval_max_memories` and `retrieval_max_tokens` apply only to `{MEMORY_CONTEXT}`.
+- On the unified path the candidate limit is `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE`, and the shared token budget replaces `retrieval_max_tokens`. In prompts, `retrieval_max_memories` and `retrieval_max_tokens` apply only to `{MEMORY_CONTEXT}`.
 
 ## Untrusted wrapping
 
@@ -455,10 +460,10 @@ Per assembly:
 | KB search | 1 embedding request (none if no KB matches the scopes) | 60 s embedding timeout |
 | Memory search | 1 embedding request | 60 s embedding timeout |
 | Reranker | 0 or 1 LLM call | 30 s timeout, 512 output tokens |
-| Deep escalation | 0 or 1 research run: up to 10 LLM calls and 20 retrieval calls | 30 s wall-time budget, checked between stages; each research LLM call has a 120 s timeout |
+| Deep escalation | 0 or 1 research run, budgeted at 10 LLM calls and 20 retrieval calls | 30 s wall-time budget. All three budgets are checked between stages, so one stage can run past them; each research LLM call has a 120 s timeout |
 | Serialization | none | |
 
-With the defaults the reranker's input is at most about 2,600 tokens plus the query, by the 4-characters-per-token estimate: about 130 for the system message, about 240 for the task text and the wrapper note, and about 225 for each of 10 candidates. No prompt caching is set up, and automatic caching is unlikely to apply: the only prefix shared between calls is the system message, about 130 tokens, well under the 1,024-token minimum of OpenAI's automatic prompt caching.
+With the defaults the reranker's input is at most about 2,600 tokens plus the query, by the 4-characters-per-token estimate: about 130 for the system message, about 225 for the task text and the wrapper note, and about 225 for each of 10 candidates. No prompt caching is set up, and automatic caching is unlikely to apply: the only prefix shared between calls is the system message, about 130 tokens, well under the 1,024-token minimum of OpenAI's automatic prompt caching.
 
 So a chat message spends 0 context LLM calls when only one source has results, 1 in the common two-source case, and up to 11 when it escalates. Jobs never escalate, so they spend at most 1. Nothing bounds the whole assembly: chat has no overall timeout, and the worker's request has none either.
 
@@ -476,7 +481,7 @@ So a chat message spends 0 context LLM calls when only one source has results, 1
 | Deep research throws | Logged; the ranked items are used |
 | Deep research finds nothing new | The ranked items are used; `deep_escalation` is still `true` |
 | The first item exceeds the budget | `context` is `""` |
-| `assembleContext` throws in chat | The router falls back to the legacy path. Each source and the reranker catch their own errors, so this is rare |
+| `assembleContext` throws in chat | The router falls back to the legacy path, and a template with `{CONTEXT}` keeps that placeholder as literal text. Each source and the reranker catch their own errors, so this is rare |
 | Worker request fails (network, 4xx, 5xx) | The client returns an empty context; the job runs without knowledge context |
 
 ## Design choices
@@ -524,7 +529,7 @@ Tests: `contextAssembler.test.ts` (the UI memory switch and settings, and the de
 - Templates without `{CONTEXT}` still run the full assembly, reranker and possible deep research included, before the router sees that it needs the legacy path, and then discard the result (I-C1)
 - Web chat's "memories used" count includes the wrapper lines, KB tags and every line of multi-line KB items (I-C2)
 - Deep escalation: follow-up queries aren't capped at the 3 the prompt asks for and are joined into one query; the deep results go last, so they are the first cut by the budget; and `deep_escalation` is `true` even when nothing was added (I-C3)
-- The token budget isn't exact: the wrapper and separators are uncounted, one oversized first item empties the context, and a non-numeric `SOS_CONTEXT_MAX_TOKENS` or `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` turns the budget off or removes all KB items (I-C4)
+- The token budget isn't exact: the wrapper and separators are uncounted, one oversized first item empties the context, and a non-numeric `SOS_CONTEXT_MAX_TOKENS` or `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` turns the budget off or removes all KB and memory items (I-C4)
 - The reranker's key falls back only to `OPENAI_API_KEY`, so a setup with only `SOS_EMBEDDING_API_KEY` and `SOS_RESEARCH_LLM_API_KEY` has KB and memory but never reranks or escalates, with only a log warning (I-C5)
 - The worker's request to `POST /api/worker/context` has no timeout (I-C6)
 - A coding job without a plan queries `agent_task` knowledge bases, so one created by `create_job` never sees KBs scoped only to `create_job` (I-C7)

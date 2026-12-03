@@ -1,6 +1,6 @@
 # GitHub Hub
 
-The GitHub Hub keeps a MongoDB copy of one GitHub organization: its teams and members, its pull requests with review and comment detail, and daily contribution counts per person. A background sync engine in the server fills and refreshes the copy through the GitHub REST API. Everything that shows GitHub data reads only from MongoDB: the web UI's **Git** tab, the `/api/web/github/*` endpoints, PR comment stats on the Jobs page, and the `github` chat action. Nothing on a page load or a chat question calls GitHub.
+The GitHub Hub keeps a MongoDB copy of one GitHub organization: its teams and members, its pull requests with review and comment detail, and daily contribution counts per person. A background sync engine in the server fills and refreshes the copy through the GitHub REST API. Everything that shows GitHub data reads only from MongoDB: the web UI's **Git** tab, the `/api/web/github/*` endpoints, PR comment stats on the Jobs page, and the `github` chat action. Apart from token checks (`GET /user` on each load of Git → Settings, and once per token for the "me" fallback), nothing on a page load or a chat question calls GitHub.
 
 **What it needs.** A GitHub token in `SOS_GITHUB_TOKEN` and an org, set with `SOS_GITHUB_ORG` or in Git → Settings. Without both, sync stays off and every view is empty. The Settings page asks for a classic personal access token with the `repo` and `read:org` scopes, authorized for SSO if the org uses it. Recaps from chat also need the routing LLM (the main provider, `SOS_LLM_API_KEY` or `ANTHROPIC_API_KEY`). No embeddings or OpenAI-compatible key is involved.
 
@@ -529,8 +529,8 @@ Each PR is the full stored document. `linked_job_task_id` is set when one of the
   "active_task": { "type": "backfill-chunk", "started_at": "2026-12-03T10:00:05.000Z" },
   "backfill": {
     "total_chunks": 14, "completed_chunks": 10, "failed_chunks": 1, "prs_total": 2847,
-    "in_progress_chunk": "prs:acme:2026-02-23..2026-03-23",
-    "oldest_data_available": "2025-12-01T00:00:00.000Z",
+    "in_progress_chunk": "prs:acme:2026-01-26..2026-02-23",
+    "oldest_data_available": "2026-02-23T00:00:00.000Z",
     "newest_data_available": "2026-12-28T00:00:00.000Z"
   },
   "rate_limit": {
@@ -600,7 +600,7 @@ The **Git** tab ([`GitHubPage.tsx`](../src/ui/src/components/github/GitHubPage.t
 - A "Rate Limited" banner with the reason and a countdown.
 - Backfill progress (complete chunks out of all, and failed chunks).
 - Gauges for the REST budget, search tokens and the background budget.
-- Hot and warm sync cards with cached counts, a countdown to the next run and a "run now" button.
+- Hot and warm sync cards with cached counts, a countdown to the next run and a "Run Now" button.
 - The chunk timeline, one square per chunk colored by status, with the date range, item count and error on hover.
 - "Resume Backfill" and "Rebuild Contributions" buttons.
 - A live activity feed: the 50 newest stored entries (reloaded with each refresh), plus new entries from the SSE stream without `debug`, keeping the latest 100 and scrolling to the newest.
@@ -645,7 +645,7 @@ The executor passes only what the model extracted from the message. Everything e
 
 - **Org:** `org` from the message, else the resolved org. With none, the query fails with "No GitHub org configured. Set SOS_GITHUB_ORG (or Settings → GitHub) and SOS_GITHUB_TOKEN."
 - **Team:** `team_slug` from the message, else the resolved team.
-- **Username:** instant queries always use the resolved username and ignore `github_username`. `my_recap` uses `github_username` if the model set one, else the resolved username. `user_recap` uses only `github_username`. There is no fallback to the token owner in chat, so with no username "my" questions return "None found."
+- **Username:** instant queries always use the resolved username and ignore `github_username`. `my_recap` uses `github_username` if the model set one, else the resolved username. `user_recap` uses only `github_username`. There is no fallback to the token owner in chat, so with no username the "my" instant queries return "None found." and `my_recap` finds no activity.
 
 ### Time ranges
 

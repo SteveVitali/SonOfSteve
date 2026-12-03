@@ -89,7 +89,7 @@ Every episode and memory belongs to one owner ID, and every read and write is sc
 
 An episode is one owner interaction: the message, what the router decided, and a summary of the reply. Recording costs no LLM call ([`episodeRecorder.ts`](../src/server/memory/pipelines/episodeRecorder.ts)).
 
-**Where episodes come from.** Only three call sites call `onInteractionComplete`:
+**Where episodes come from.** Only three handlers call `onInteractionComplete`:
 
 | Source | Recorded when | Response stored |
 |---|---|---|
@@ -97,7 +97,7 @@ An episode is one owner interaction: the message, what the router decided, and a
 | Discord ([`discord/eventHandlers.ts`](../src/server/discord/eventHandlers.ts)) | A message mentioning the bot, from the Discord owner | Same as Slack |
 | Web chat ([`chat/chatRoutes.ts`](../src/server/chat/chatRoutes.ts)) | Every `POST /api/web/chats/:id/messages`, under `primaryOwnerId` (the web UI is the owner) | The reply as Markdown, cut to 500 chars |
 
-Nothing is recorded for messages from anyone else, mentions that fail the access check or hit the rate limit, empty mentions, or messages whose routing or command throws. The Research tab, job events, GitHub sync and PR comments are not recorded either; job outcomes reach memory only as signals on the episode that created the job. Recording is skipped while memory is switched off or the stores aren't open.
+Nothing is recorded for messages from anyone else, mentions that fail the access check or hit the rate limit, empty mentions (on Discord, only outside a thread; an empty mention in a thread is routed and recorded with an empty message), or messages whose routing or command throws. The Research tab, job events, GitHub sync and PR comments are not recorded either; job outcomes reach memory only as signals on the episode that created the job. Recording is skipped while memory is switched off or the stores aren't open.
 
 **What is stored.**
 
@@ -212,7 +212,7 @@ Pipeline C looks at what happened after an episode and records implicit feedback
 
 **Settings.** `signal_delay_ms` (300000) and `signal_no_response_timeout_ms` (1800000). The 2-minute timer, the 100-episode window and the 50-episode follow-up window are constants.
 
-**Cost.** At most one embedding call (two texts) per episode with a follow-up, plus one job lookup or one conversation read.
+**Cost.** At most one embedding call (two texts) per episode with a follow-up, one job lookup when there is a task ID, and one conversation read (web) or 50-episode read (Slack, Discord).
 
 ## Reflection and consolidation
 
@@ -279,7 +279,7 @@ Links are shown in the UI and returned by `GET /memories/:id`. Search, prompts a
 
 ## Profile synthesis
 
-The profile is one `user_profile` note per owner: a short third-person description of the owner, rewritten at the end of every reflection run that passes the episode check ([`reflectionEngine.ts`](../src/server/memory/pipelines/reflectionEngine.ts)).
+The profile is one `user_profile` note per owner: a short third-person description of the owner, rewritten at the end of every reflection run that gets past the episode check and the batch embedding ([`reflectionEngine.ts`](../src/server/memory/pipelines/reflectionEngine.ts)).
 
 **Steps.**
 
@@ -326,7 +326,7 @@ What follows from this:
 - **Weights aren't normalized.** They are used as given; the Config page only warns when they don't sum to 1.
 - **Searching counts as access.** Every caller's results are counted, including UI searches, reflection's lookups, and context candidates that are later dropped.
 
-**FTS query.** The query is sanitized before `MATCH`: the characters `* " ( ) { } [ ] : ^ ~` become spaces, the words `AND`, `OR`, `NOT` and `NEAR` are removed, and the remaining tokens are quoted and joined with `OR`. An FTS error returns no keyword hits and is logged.
+**FTS query.** The query is sanitized before `MATCH`: the characters `* " ( ) { } [ ] : ^ ~` become spaces, the words `AND`, `OR`, `NOT` and `NEAR` are removed in any letter case, and the remaining tokens are quoted and joined with `OR`. An FTS error returns no keyword hits and is logged.
 
 **Callers.**
 
@@ -334,7 +334,7 @@ What follows from this:
 |---|---|---|---|
 | Default chat and job context ([`contextAssembler.ts`](../src/server/context/contextAssembler.ts)) | `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` (5) | `retrieval_min_score` | The active config (env plus UI overrides) |
 | Legacy `{MEMORY_CONTEXT}` | `retrieval_max_memories` (8), then `retrieval_max_tokens` | `retrieval_min_score` | The active config |
-| `POST /api/web/memory/search` | The body's `limit`, else 8; the Memories page sends 25 | The body's `min_score`, else 0.3 | Loaded from MongoDB per request |
+| `POST /api/web/memory/search` | The body's `limit`, else `retrieval_max_memories` (8); the Memories page sends 25 | The body's `min_score`, else `retrieval_min_score` | Loaded from MongoDB per request |
 | Reflection | 5, types `fact` and `reflection` | `retrieval_min_score` | The run's config |
 
 ### Invalidation
@@ -378,7 +378,7 @@ interface MemoryNote {
   source_episodes: string[];
   source_type: "slack" | "discord" | "web_chat" | "system";
   created_at: Date;
-  updated_at: Date;                // set on every change, including links
+  updated_at: Date;                // set on every change, including links; not on access
   valid_from: Date;                // creation time; never changed
   invalidated_at?: Date;           // set = soft-deleted
   invalidated_by?: string;         // never set
@@ -526,7 +526,7 @@ Memory settings come from environment variables ([`memoryConfig.ts`](../src/serv
 | `extraction_model` | `SOS_MEMORY_MODEL` | `gpt-4.1-mini` | `memoryConfig.ts` (logged only) | None; the model is the `memory` role |
 | `extraction_min_turns` | `SOS_MEMORY_EXTRACTION_MIN_TURNS` | `1` | Nowhere | None |
 | `extraction_skip_actions` | `SOS_MEMORY_EXTRACTION_SKIP_ACTIONS` | `no_op` | `factExtractor.ts` | Comma-separated actions never extracted |
-| `extraction_max_facts_per_call` | `SOS_MEMORY_EXTRACTION_MAX_FACTS` | `5` | `prompts.ts` | Fact count asked for in the prompt |
+| `extraction_max_facts_per_call` | `SOS_MEMORY_EXTRACTION_MAX_FACTS` | `5` | `factExtractor.ts` | Fact count asked for in the prompt |
 | `retrieval_max_memories` | `SOS_MEMORY_RETRIEVAL_MAX_MEMORIES` | `8` | `memorySearch.ts` | Default search limit: legacy `{MEMORY_CONTEXT}` and API searches without `limit` |
 | `retrieval_max_tokens` | `SOS_MEMORY_RETRIEVAL_MAX_TOKENS` | `1500` | `contextBuilder.ts` | Legacy `{MEMORY_CONTEXT}` budget only |
 | `retrieval_min_score` | `SOS_MEMORY_RETRIEVAL_MIN_SCORE` | `0.3` | `memorySearch.ts` | Composite score floor for every search |
@@ -597,7 +597,7 @@ A typical chat message from the owner therefore costs one embedding call on the 
 
 - **Web UI and API:** anyone with the web token (`SOS_WEB_TOKEN`, else `SOS_INTERNAL_API_TOKEN`), plus Basic auth when it is set. Requests can only name the owner's own IDs; `/config` is global.
 - **Chat:** the owner. Memory goes into the routing prompt for the owner's messages, so a reply can repeat it wherever the owner asked, including a shared Slack channel. Allowed users and everyone else get none of the owner's memory.
-- **Workers:** `POST /api/worker/context` takes `owner` from the request body, so any holder of `SOS_INTERNAL_API_TOKEN` can read any owner's top memories and profile through it. Jobs themselves receive memory only with `SOS_JOB_KB_CONTEXT=true`, and only the `context` part.
+- **Workers:** `POST /api/worker/context` takes `owner` from the request body and doesn't check it against a job, so any holder of `SOS_INTERNAL_API_TOKEN` can read the top memories and profile of any owner ID. A server has one owner, and every memory belongs to that owner under their Slack, Discord or web ID, so this gives a worker the owner's own context, which its jobs are meant to use. Keep the worker token as private as the web token. Jobs themselves receive memory only with `SOS_JOB_KB_CONTEXT=true`, and only the `context` part.
 
 **What leaves the machine.**
 
@@ -631,7 +631,7 @@ The Memory tab (`/memory`) has five sub-tabs selected by the URL hash: `#dashboa
 
 - **Disabled banner.** When `enabled` is false: "Memory system is disabled. Interactions are not being recorded.", with an Enable button that saves `{ enabled: true }`.
 - **Stat cards.** Memories (active, and invalidated), By Type (facts, reflections, profiles), Episodes (recorded). By Type counts include invalidated notes and the checkpoint.
-- **Quick actions.** Search Memories (opens the Memories tab), Run Reflection (shows "Created N reflections from M clusters (K episodes). Profile updated."), View Profile.
+- **Quick actions.** Search Memories (opens the Memories tab), Run Reflection (shows "Created N reflections from M clusters (K episodes). Profile updated." or "… Profile unchanged."), View Profile.
 - **Recent Activity.** The 15 most recently updated notes and the 15 latest episodes, merged by time and cut to 15. Notes show as "Fact extracted", "Reflection generated" or "Profile updated"; `__internal__` notes are skipped. Items aren't links.
 
 Endpoints: `GET /stats`, `GET /config`, `GET /memories?limit=15`, `GET /episodes?limit=15`, `POST /reflect`, `PUT /config`.
@@ -669,12 +669,12 @@ Signal labels: Continuation, Gratitude, Correction, Rephrase, Follow-up, Topic c
 | Section | Fields |
 |---|---|
 | System | Memory System Enabled |
-| Extraction | Skip Actions, Max Facts per Call, and a pointer to the Models page for the `memory` role |
-| Retrieval | Max Memories in Context, Max Tokens, Min Score, Recency Half-life (days) |
+| Extraction (Pipeline B) | Skip Actions, Max Facts per Call, and a pointer to the Models page for the `memory` role |
+| Retrieval (Read Path) | Max Memories in Context, Max Tokens, Min Score, Recency Half-life (days) |
 | Scoring Weights | Four sliders (0–1, step 0.05), a stacked bar, and a check that the sum is within 0.01 of 1.0 |
-| Evolution | Evolution Enabled, Max Neighbors, Link Threshold |
-| Reflection | Reflection Enabled, Interval (hours), Min Episodes |
-| Signals | Signal Delay (ms), No-Response Timeout (ms) |
+| Evolution (Pipeline E — A-MEM) | Evolution Enabled, Max Neighbors, Link Threshold |
+| Reflection (Pipeline D) | Reflection Enabled, Interval (hours), Min Episodes |
+| Signals (Pipeline C) | Signal Delay (ms), No-Response Timeout (ms) |
 
 The Extraction Model and Min Turns fields were removed because neither had any effect. Save Configuration sends the whole config to `PUT /config`; Reset to Defaults calls `DELETE /config` and shows the env defaults.
 
