@@ -10,6 +10,7 @@
 import type { GitHubSettings } from "../../shared/githubTypes.js";
 import { createLogger } from "../../shared/logger.js";
 import { getGitHubSettings } from "./githubRepo.js";
+import { getOctokit } from "./octokitClient.js";
 
 const log = createLogger("github:config");
 
@@ -35,7 +36,6 @@ function buildConfig(dbSettings: GitHubSettings | null): ResolvedGitHubConfig {
     hotIntervalSeconds: parseInt(process.env.SOS_GITHUB_SYNC_HOT_INTERVAL || "900", 10),
     warmIntervalSeconds: parseInt(process.env.SOS_GITHUB_SYNC_WARM_INTERVAL || "3600", 10),
     defaultScope: dbSettings?.default_scope || "me",
-    pinnedRepos: dbSettings?.pinned_repos || [],
     contributionRange: dbSettings?.contribution_range || "30d",
   };
 }
@@ -63,8 +63,30 @@ export interface ResolvedGitHubConfig {
   hotIntervalSeconds: number;
   warmIntervalSeconds: number;
   defaultScope: "me" | "team" | "org";
-  pinnedRepos: string[];
   contributionRange: string;
+}
+
+let tokenLogin: { token: string; login: string } | null = null;
+
+/**
+ * The login of the token's owner. "Me" falls back to it when no username is
+ * saved, as Settings promises. Cached per token; a failed lookup isn't
+ * cached, so the next request tries again.
+ */
+export async function detectTokenLogin(token: string): Promise<string> {
+  if (!token) return "";
+  if (tokenLogin?.token === token) return tokenLogin.login;
+  try {
+    const resp = await getOctokit(token).users.getAuthenticated();
+    const login: string = resp.data.login || "";
+    if (login) tokenLogin = { token, login };
+    return login;
+  } catch (err: unknown) {
+    log.warn("Couldn't detect the GitHub username from the token", {
+      error: (err as Error).message,
+    });
+    return "";
+  }
 }
 
 /** Invalidate the cached settings (call after saving new settings). */

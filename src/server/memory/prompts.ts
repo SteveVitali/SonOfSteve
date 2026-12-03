@@ -1,11 +1,34 @@
 /**
  * LLM prompt templates for the memory system.
  *
- * Each function accepts template variables and returns a formatted prompt string.
+ * Each function accepts template variables and returns a MemoryPrompt: our fixed
+ * instructions for the system message, and the interaction and memory text for
+ * the user message, wrapped as untrusted data.
  * Uses simple string interpolation (no template engine).
  */
 
 import type { InteractionEpisode, MemoryNote } from "../../shared/memoryTypes.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
+
+/**
+ * A prompt split by trust. Bot replies can restate PR titles, KB documents or other
+ * people's messages, and memories are distilled from them, so none of that text may
+ * sit in the system message where it would carry the weight of our instructions.
+ */
+export interface MemoryPrompt {
+  /** Instructions and output format only: no stored or third-party text. */
+  system: string;
+  /** The data to work on, inside a `<retrieved_context>` block. */
+  user: string;
+}
+
+// The data blocks below always start with a fixed heading, so content that itself
+// begins with `<retrieved_context>` can't make wrapUntrustedContext skip the block.
+const CONVERSATION_SOURCE = "this conversation and earlier ones";
+const EXTRACTION_SOURCE = "this conversation, earlier ones and stored memories";
+const CURATION_SOURCE = "a fact extracted from a conversation and stored memories";
+const MEMORY_SOURCE = "stored memories";
+const REFLECTION_SOURCE = "past conversations and stored memories";
 
 // ─── §8.1 Fact Extraction Prompt ─────────────────────────────────
 
@@ -17,19 +40,14 @@ export interface FactExtractionInput {
   max_facts: number;
 }
 
-export function buildFactExtractionPrompt(input: FactExtractionInput): string {
+export function buildFactExtractionPrompt(input: FactExtractionInput): MemoryPrompt {
   const priorSection = input.prior_context
     ? `\n## Recent conversation context\n${input.prior_context}\n`
     : "";
 
-  return `You are a memory extraction system. Analyze the following interaction and extract
+  const system = `You are a memory extraction system. Analyze the interaction in the user message and extract
 important facts, preferences, corrections, or domain knowledge worth remembering.
 
-## Interaction
-User: ${input.user_message}
-Action taken: ${input.routed_action}
-Response summary: ${input.response_summary}
-${priorSection}
 ## Instructions
 Extract 0–${input.max_facts} distinct facts. For each:
 - State as a clear, standalone statement
@@ -38,6 +56,14 @@ Extract 0–${input.max_facts} distinct facts. For each:
 
 Return JSON: { "facts": [{ "content": "...", "importance": 0.6, "keywords": [...], "tags": [...] }] }
 If nothing worth remembering: { "facts": [] }`;
+
+  const data = `## Interaction
+User: ${input.user_message}
+Action taken: ${input.routed_action}
+Response summary: ${input.response_summary}
+${priorSection}`;
+
+  return { system, user: wrapUntrustedContext(data, CONVERSATION_SOURCE) };
 }
 
 // ─── §8.2 Memory Curation Prompt ─────────────────────────────────
@@ -52,7 +78,7 @@ export interface MemoryCurationInput {
   }>;
 }
 
-export function buildMemoryCurationPrompt(input: MemoryCurationInput): string {
+export function buildMemoryCurationPrompt(input: MemoryCurationInput): MemoryPrompt {
   const memoriesList =
     input.similar_memories.length > 0
       ? input.similar_memories
@@ -63,14 +89,8 @@ export function buildMemoryCurationPrompt(input: MemoryCurationInput): string {
           .join("\n")
       : "(none)";
 
-  return `You are a memory curation system. A new fact has been extracted. Compare against
-existing similar memories and decide the operation.
-
-## New fact
-${input.new_fact_content}
-
-## Existing similar memories
-${memoriesList}
+  const system = `You are a memory curation system. A new fact has been extracted. Compare it against
+the existing similar memories (both are in the user message) and decide the operation.
 
 ## Operations
 - ADD: Genuinely new information.
@@ -80,6 +100,14 @@ ${memoriesList}
 
 Return JSON: { "operation": "ADD"|"UPDATE"|"DELETE"|"NOOP", "target_memory_id": null|"<id>",
   "updated_content": null|"new content", "reason": "brief explanation" }`;
+
+  const data = `## New fact
+${input.new_fact_content}
+
+## Existing similar memories
+${memoriesList}`;
+
+  return { system, user: wrapUntrustedContext(data, CURATION_SOURCE) };
 }
 
 // ─── §8.3 Combined Extraction + Curation Prompt (Batched) ────────
@@ -97,7 +125,7 @@ export interface BatchedExtractionInput {
   max_facts: number;
 }
 
-export function buildBatchedExtractionPrompt(input: BatchedExtractionInput): string {
+export function buildBatchedExtractionPrompt(input: BatchedExtractionInput): MemoryPrompt {
   const priorSection = input.prior_context
     ? `\n## Recent conversation context\n${input.prior_context}\n`
     : "";
@@ -109,16 +137,8 @@ export function buildBatchedExtractionPrompt(input: BatchedExtractionInput): str
           .join("\n")
       : "(none)";
 
-  return `You are a memory system. Analyze this interaction, extract facts, and for each,
-compare against existing memories to decide the operation.
-
-## Interaction
-User: ${input.user_message}
-Action: ${input.routed_action}
-Response: ${input.response_summary}
-${priorSection}
-## Existing memories (potentially related)
-${memoriesList}
+  const system = `You are a memory system. Analyze the interaction in the user message, extract facts, and for each,
+compare against the existing memories listed there to decide the operation.
 
 ## Instructions
 Extract 0–${input.max_facts} facts. For each, decide: ADD (new), UPDATE <id> (refine existing),
@@ -135,6 +155,16 @@ Return JSON:
     "updated_content": null|"...",
     "reason": "..."
 }]}`;
+
+  const data = `## Interaction
+User: ${input.user_message}
+Action: ${input.routed_action}
+Response: ${input.response_summary}
+${priorSection}
+## Existing memories (potentially related)
+${memoriesList}`;
+
+  return { system, user: wrapUntrustedContext(data, EXTRACTION_SOURCE) };
 }
 
 // ─── §8.4 Memory Evolution Prompt ────────────────────────────────
@@ -151,7 +181,7 @@ export interface MemoryEvolutionInput {
   }>;
 }
 
-export function buildMemoryEvolutionPrompt(input: MemoryEvolutionInput): string {
+export function buildMemoryEvolutionPrompt(input: MemoryEvolutionInput): MemoryPrompt {
   const neighborsList = input.neighbors
     .map(
       (n) =>
@@ -159,20 +189,23 @@ export function buildMemoryEvolutionPrompt(input: MemoryEvolutionInput): string 
     )
     .join("\n");
 
-  return `A memory was just created/updated. Determine if neighboring memories should evolve.
-
-## New/Updated memory
-${input.new_memory_content}
-Keywords: ${input.keywords.join(", ")}, Tags: ${input.tags.join(", ")}
-
-## Neighbors
-${neighborsList}
+  const system = `A memory was just created/updated. The user message holds it and its neighboring memories.
+Determine if the neighbors should evolve.
 
 For each neighbor: should a link be created? Should its context/keywords/tags update?
 
 Return JSON: { "decisions": [{ "memory_id": "<id>", "create_link": true|false,
   "link_reason": "...", "update_context": null|"...",
   "update_keywords": null|["..."], "update_tags": null|["..."] }] }`;
+
+  const data = `## New/Updated memory
+${input.new_memory_content}
+Keywords: ${input.keywords.join(", ")}, Tags: ${input.tags.join(", ")}
+
+## Neighbors
+${neighborsList}`;
+
+  return { system, user: wrapUntrustedContext(data, MEMORY_SOURCE) };
 }
 
 // ─── §8.5 Reflection Prompt ─────────────────────────────────────
@@ -192,7 +225,7 @@ export interface ReflectionInput {
   }>;
 }
 
-export function buildReflectionPrompt(input: ReflectionInput): string {
+export function buildReflectionPrompt(input: ReflectionInput): MemoryPrompt {
   const episodesList = input.episodes
     .map(
       (ep) =>
@@ -205,13 +238,8 @@ export function buildReflectionPrompt(input: ReflectionInput): string {
       ? input.related_memories.map((m) => `- [${m.memory_type}] ${m.content}`).join("\n")
       : "(none)";
 
-  return `Review this cluster of recent interactions. Identify patterns and higher-level insights.
-
-## Cluster (${input.cluster_size} episodes, topic: ${input.topic_summary})
-${episodesList}
-
-## Related existing memories
-${memoriesList}
+  const system = `Review the cluster of recent interactions in the user message, alongside the related existing
+memories listed there. Identify patterns and higher-level insights.
 
 Generate 1–3 reflections — higher-level insights, NOT restatements. Focus on:
 - Patterns in what the user asks about
@@ -220,6 +248,14 @@ Generate 1–3 reflections — higher-level insights, NOT restatements. Focus on
 
 Return JSON: { "reflections": [{ "content": "...", "importance": 0.7,
   "keywords": ["..."], "tags": ["..."] }] }`;
+
+  const data = `## Cluster (${input.cluster_size} episodes, topic: ${input.topic_summary})
+${episodesList}
+
+## Related existing memories
+${memoriesList}`;
+
+  return { system, user: wrapUntrustedContext(data, REFLECTION_SOURCE) };
 }
 
 // ─── §8.6 User Profile Synthesis Prompt ─────────────────────────
@@ -233,19 +269,21 @@ export interface ProfileSynthesisInput {
   }>;
 }
 
-export function buildProfileSynthesisPrompt(input: ProfileSynthesisInput): string {
+export function buildProfileSynthesisPrompt(input: ProfileSynthesisInput): MemoryPrompt {
   const memoriesList = input.memories
     .map((m) => `- [${m.memory_type}, imp=${m.importance}] ${m.content}`)
     .join("\n");
 
-  return `Synthesize a user profile from accumulated memories.
-
-## Active memories (${input.memory_count} total)
-${memoriesList}
+  const system = `Synthesize a user profile from the accumulated memories in the user message.
 
 Write a concise profile (200–400 words) covering: preferences, expertise areas,
 common repos/projects, interaction patterns, notable corrections.
 Write in third person. Be factual — do not speculate.`;
+
+  const data = `## Active memories (${input.memory_count} total)
+${memoriesList}`;
+
+  return { system, user: wrapUntrustedContext(data, MEMORY_SOURCE) };
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────

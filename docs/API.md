@@ -324,7 +324,7 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 - `query` (required) — the user's query text
 - `owner` (required) — owner ID (e.g., Slack user ID) for memory retrieval
 - `scopes` (required) — KB scope filter array
-- `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research
+- `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research. `SOS_CONTEXT_DEEP_ENABLED=false` turns escalation off whatever this says
 - `maxTokens` (optional, default: from config) — shared token budget for the final context string
 
 **Response:**
@@ -355,7 +355,7 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 POST /api/worker/kb/search
 ```
 
-Searches enabled knowledge bases by scope. Used by workers to fetch KB context before Claude sessions.
+Searches enabled knowledge bases by scope, with the worker token. The bundled worker fetches job context from `POST /api/worker/context` instead.
 
 **Body:**
 ```json
@@ -1436,13 +1436,16 @@ Returns all RAPTOR tree nodes (level > 0) for visualization. Leaf-level (level 0
 GET /api/web/github/prs?scope=team&repo=my-app&author=alice&status=open&sort=updated&order=desc&limit=50&offset=0
 ```
 
-Returns PRs from the MongoDB cache (populated by the GitHub sync engine). Supports filtering by scope (`me`, `team`, `org`), repo, author, and status.
+Returns PRs from the MongoDB cache (populated by the GitHub sync engine). Supports filtering by scope (`me`, `team`, `org`; default from settings), repo, author, and status.
+
+`me` uses the saved username, or the login of the token's owner if none is saved. If `me` has no username, or `team` has no team, the response has no PRs and `needs` is `"username"` or `"team"`.
 
 **Response:**
 ```json
 {
   "prs": [{ "number": 42, "title": "Fix auth", "repo": "my-app", "author": "alice", "state": "open", "linked_job_task_id": "abc123", ... }],
   "total": 150,
+  "scope": "team",
   "data_source": "cache",
   "backfill_progress": { "completed": 10, "total": 14, "percentage": 71 }
 }
@@ -1458,7 +1461,7 @@ Returns pre-aggregated contribution data (PRs merged, reviews, comments) from th
 
 **Query params:**
 - `scope` — `me`, `team`, `org` (default from settings)
-- `range` — `7d`, `30d`, `90d`, `365d` (default: `30d`)
+- `range` — `7d`, `30d`, `90d`, `365d` (default from settings, else `30d`)
 - `login` — filter to a specific GitHub user
 - `start` / `end` — explicit date range (overrides `range`)
 - `group_by` — `day`, `week`, `month` (default: `week`)
@@ -1469,9 +1472,13 @@ Returns pre-aggregated contribution data (PRs merged, reviews, comments) from th
   "summary": { "prs_opened": 15, "prs_merged": 12, "prs_closed": 1, "reviews_submitted": 24, "review_comments": 47, "commits": 30, "additions": 5000, "deletions": 2000, "repos_touched": ["my-app", "my-lib"] },
   "data_points": [{ "period": "2025-09", "prs_merged": 2, "reviews_submitted": 3, "commits": 5, "additions": 800, "deletions": 200 }],
   "leaderboard": [{ "login": "alice", "avatar_url": "...", "name": "Alice", "prs_merged": 5, "reviews_submitted": 10, "additions": 2000, "deletions": 500, "repos_touched": ["my-app"] }],
-  "data_source": "cache"
+  "data_source": "cache",
+  "scope": "team",
+  "range": "30d"
 }
 ```
+
+`scope` and `range` are the ones applied. Scopes that can't be applied set `needs`, as for PRs, and return empty results.
 
 ### List Teams
 
@@ -1567,6 +1574,8 @@ Manually triggers a specific sync task to run immediately.
 
 **Response (200):** `{ "ok": true }`
 
+**Response (409):** sync isn't running (no token, no org, or background sync switched off), so nothing would run the task.
+
 ### Get GitHub Settings
 
 ```
@@ -1584,7 +1593,6 @@ Returns the current GitHub Hub settings (merged from DB + env + defaults), inclu
     "username": "octocat",
     "history_days": 365,
     "default_scope": "team",
-    "pinned_repos": ["my-app"],
     "contribution_range": "30d",
     "sync_enabled": true,
     "hot_interval_seconds": 900,
@@ -1605,7 +1613,7 @@ Returns the current GitHub Hub settings (merged from DB + env + defaults), inclu
 POST /api/web/github/settings
 ```
 
-Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes take effect immediately.
+Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes take effect immediately, and starts sync if it wasn't running and now can (for example, an org was just set).
 
 **Body:**
 ```json
@@ -1615,7 +1623,6 @@ Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes ta
   "sync_enabled": true,
   "history_days": 365,
   "default_scope": "team",
-  "pinned_repos": ["my-app"],
   "contribution_range": "30d"
 }
 ```
@@ -1662,6 +1669,7 @@ All query params are optional. Only active (non-invalidated) memories are return
 - `limit` (default: 50, max: 100)
 - `offset` (default: 0)
 - `tag` — filter to memories containing this tag
+- `include_invalidated` — `true` to include invalidated memories as well
 
 **Response:**
 ```json
@@ -1733,7 +1741,7 @@ Only `query` is required. All other fields are optional.
 POST /api/web/memory/reflect
 ```
 
-Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters recent episodes, generates higher-level insights, and updates the user profile.
+Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters recent episodes, generates higher-level insights, and updates the user profile. Unlike the scheduled run, it reviews the latest 200 episodes whether or not an earlier run saw them; it still needs at least `reflection_min_episodes` of them, and does nothing while reflection is disabled.
 
 **Body (optional):** `{ "owner": "global" }`
 
@@ -1880,6 +1888,16 @@ Persists partial config overrides to MongoDB. Merged with env var defaults at re
 ```
 
 **Response:** `{ "config": { ... } }` (the full effective config after merge)
+
+### Reset Memory Config
+
+```
+DELETE /api/web/memory/config
+```
+
+Deletes every persisted override, so the env var defaults apply again, and applies the result immediately.
+
+**Response:** `{ "config": { ... } }` (the env-default config)
 
 ---
 

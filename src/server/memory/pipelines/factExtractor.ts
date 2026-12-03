@@ -328,8 +328,8 @@ async function callExtractionLLM(
   try {
     const response = await llm.chat(
       [
-        { role: "system", content: prompt },
-        { role: "user", content: "Extract and curate memories from this interaction." },
+        { role: "system", content: prompt.system },
+        { role: "user", content: prompt.user },
       ],
       { json_mode: true },
     );

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { markdownToSlack, slackToMarkdown } from "../../shared/slackMarkdown.js";
 import { formatInstantQueryFromMongo, formatPrLine } from "./mongoFormatting.js";
 import type { InstantQueryResult } from "./mongoQueries.js";
 import { makePr } from "./testHelpers.js";
@@ -45,6 +46,21 @@ describe("formatPrLine", () => {
   it("shows author when requested", () => {
     const line = formatPrLine(makePr(), { showAuthor: true });
     expect(line).toContain("by _alice_");
+  });
+
+  it("keeps links and mentions in a PR title from becoming markup", () => {
+    const line = formatPrLine(
+      makePr({
+        title: "Fix <https://evil.example|login> for <@U1> and [docs](https://evil.example)",
+      }),
+    );
+    // The PR's own link is the only Slack control sequence left.
+    expect(line).toContain("<https://github.com/org/repo/pull/1|org/repo#1>");
+    expect(line.match(/[<>]/g)).toHaveLength(2);
+    expect(line).toContain("‹@U1›");
+    // Slack and web chat get the same reply text, each with its own conversion.
+    expect(markdownToSlack(line).match(/[<>]/g)).toHaveLength(2);
+    expect(slackToMarkdown(line)).not.toContain("](https://evil.example");
   });
 
   it("omits size stats when both are zero", () => {

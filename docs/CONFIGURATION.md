@@ -29,7 +29,6 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `DISCORD_BOT_USER_ID` | No | Bot's Discord user ID (same as Application ID). Required if Discord is enabled. |
 | `SOS_DISCORD_JOB_OWNER` | No (default: `SOS_OWNER_ID`) | The Discord user ID trusted as the owner. Only needed if it differs from `SOS_OWNER_ID` |
 | `SOS_DISCORD_NOTIFY_USER` | No | Always @-mention this Discord user ID in bot messages (for personal notifications) |
-| `SOS_GH_BOT_LOGINS` | No (default: `son-of-steve,son-of-steve[bot]`) | Comma-separated GitHub logins to treat as "bot" when computing PR comment stats |
 | `SOS_GITHUB_ORG` | No | Default GitHub organization slug for team queries (e.g., `my-company`) |
 | `SOS_GITHUB_TEAM_SLUG` | No | Default GitHub team slug for team queries (e.g., `platform-eng`) |
 | `SOS_GITHUB_USERNAME` | No | GitHub username for personal queries. Auto-detected via `gh api user` if not set. |
@@ -68,7 +67,7 @@ One Anthropic key (or a gateway through `SOS_LLM_BASE_URL`) runs the coding pipe
 
 ## GitHub Hub (Sync Engine)
 
-The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync. Configuration uses a three-tier precedence: MongoDB settings (from the UI Settings tab) > environment variables > defaults. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Sync starts at server startup, so restart after setting the org in the UI.
+The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync. Configuration uses a three-tier precedence: MongoDB settings (from the UI Settings tab) > environment variables > defaults. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Setting the org in the UI, or switching sync back on, starts sync without a restart; unticking "Enable background sync" pauses it.
 
 | Variable | Required | Description |
 |---|---|---|
@@ -166,7 +165,7 @@ Retrieved knowledge-base and memory text is always wrapped in a `<retrieved_cont
 
 | Variable | Default | Description |
 |---|---|---|
-| `SOS_JOB_KB_CONTEXT` | `false` | (Worker) add knowledge-base and memory context to coding-job prompts. Off by default, because retrieved text can include documents, chat or PRs written by other people |
+| `SOS_JOB_KB_CONTEXT` | `false` | (Worker) add knowledge-base and memory context to coding-job and plan-job prompts. Off by default, because retrieved text can include documents, chat or PRs written by other people |
 
 The reranker model can also be overridden via `model-config.yaml`:
 

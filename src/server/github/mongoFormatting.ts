@@ -7,6 +7,7 @@
  */
 
 import type { GitHubPrDoc } from "../../shared/githubTypes.js";
+import { neutralizeChatMarkup } from "../../shared/slackMarkdown.js";
 import type { InstantQueryResult } from "./mongoQueries.js";
 
 // --- Query display titles ---
@@ -69,7 +70,11 @@ export function formatPrLine(pr: GitHubPrDoc, opts: { showAuthor?: boolean } = {
     ? ` 💬${pr.comment_stats.unresolved_threads}`
     : "";
 
-  return `• <${url}|${pr.repo}#${pr.number}> — ${pr.title}${draft}${review}${size}${comments}${author}`;
+  // Anyone who can open a PR in the org writes its title: keep it from adding
+  // links or mentions to the reply.
+  const title = neutralizeChatMarkup(pr.title);
+
+  return `• <${url}|${pr.repo}#${pr.number}> — ${title}${draft}${review}${size}${comments}${author}`;
 }
 
 // --- Grouped formatting (team queries) ---
