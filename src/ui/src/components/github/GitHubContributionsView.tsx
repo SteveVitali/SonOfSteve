@@ -8,9 +8,9 @@ import { buildCacheKey, getCached, setCache } from "../../hooks/useApiCache.js";
 import { css } from "../../styles/theme.js";
 import { formatCompactNumber, toErrorMessage } from "../../utils/format.js";
 import { Spinner } from "../shared/Spinner.js";
-import { ScopeToggle } from "./ScopeToggle.js";
+import { ScopeNeedsNotice, ScopeToggle } from "./ScopeToggle.js";
 
-const RANGE_OPTIONS = [
+export const RANGE_OPTIONS = [
   { key: "7d", label: "7 days" },
   { key: "30d", label: "30 days" },
   { key: "90d", label: "90 days" },
@@ -18,8 +18,10 @@ const RANGE_OPTIONS = [
 ] as const;
 
 export function GitHubContributionsView() {
-  const [scope, setScope] = useState<GitHubScope>("team");
-  const [range, setRange] = useState("30d");
+  // Unset until the user picks them, so the server applies the defaults saved
+  // in Git → Settings and says which it used.
+  const [scope, setScope] = useState<GitHubScope>();
+  const [range, setRange] = useState<string>();
   const [data, setData] = useState<ContributionsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -69,13 +71,14 @@ export function GitHubContributionsView() {
   }, [fetchContributions]);
 
   const summary = data?.summary;
+  const shownRange = range ?? data?.range;
 
   return (
     <div>
       {/* Filters */}
       <div style={{ ...css.filters, justifyContent: "space-between" }}>
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          <ScopeToggle value={scope} onChange={setScope} />
+          <ScopeToggle value={scope ?? data?.scope} onChange={setScope} />
           <div style={{ display: "inline-flex", gap: 4 }}>
             {RANGE_OPTIONS.map((r) => (
               <button
@@ -84,9 +87,9 @@ export function GitHubContributionsView() {
                 onClick={() => setRange(r.key)}
                 style={{
                   ...css.btnSmall,
-                  background: range === r.key ? "var(--accent)" : "var(--bg3)",
-                  color: range === r.key ? "#fff" : "var(--fg2)",
-                  fontWeight: range === r.key ? 600 : 400,
+                  background: shownRange === r.key ? "var(--accent)" : "var(--bg3)",
+                  color: shownRange === r.key ? "#fff" : "var(--fg2)",
+                  fontWeight: shownRange === r.key ? 600 : 400,
                 }}
               >
                 {r.label}
@@ -106,8 +109,10 @@ export function GitHubContributionsView() {
 
       {error && <div style={css.error}>{error}</div>}
 
+      {data?.needs && <ScopeNeedsNotice needs={data.needs} />}
+
       {/* Summary Cards */}
-      {summary && (
+      {summary && !data?.needs && (
         <div
           style={{
             display: "grid",
@@ -263,11 +268,15 @@ export function GitHubContributionsView() {
 
       {loading && !data && <Spinner label="Loading contributions…" />}
 
-      {!loading && !data?.leaderboard?.length && !data?.data_points?.length && !error && (
-        <div style={{ textAlign: "center", padding: 40, color: "var(--fg3)" }}>
-          No contribution data available yet. Sync must complete first.
-        </div>
-      )}
+      {!loading &&
+        !data?.needs &&
+        !data?.leaderboard?.length &&
+        !data?.data_points?.length &&
+        !error && (
+          <div style={{ textAlign: "center", padding: 40, color: "var(--fg3)" }}>
+            No contribution data available yet. Sync must complete first.
+          </div>
+        )}
     </div>
   );
 }

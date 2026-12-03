@@ -6,6 +6,9 @@ import type { PrCommentStats } from "./settings.js";
 
 export type GitHubScope = "me" | "team" | "org";
 
+/** What a scope is missing when it can't be applied ("me" without a username, "team" without a team). */
+export type GitHubScopeNeeds = "username" | "team";
+
 export interface GitHubHubPr {
   _id: string;
   org: string;
@@ -41,6 +44,10 @@ export interface GitHubHubPr {
 export interface GitHubHubPrsResponse {
   prs: GitHubHubPr[];
   total: number;
+  /** The scope applied: the saved default when the request gave none. */
+  scope: GitHubScope;
+  /** Set, with no PRs, when the scope can't be applied. */
+  needs?: GitHubScopeNeeds;
   data_source: "cache" | "partial-cache";
   backfill_progress: {
     completed: number;
@@ -130,6 +137,11 @@ export interface ContributionsResponse {
   leaderboard: LeaderboardEntry[];
   leaderboard_totals?: LeaderboardTotals;
   data_source: "cache" | "partial-cache";
+  /** The scope and range applied: the saved defaults when the request gave none. */
+  scope: GitHubScope;
+  range: string;
+  /** Set, with empty results, when the scope can't be applied. */
+  needs?: GitHubScopeNeeds;
 }
 
 export async function getGitHubContributions(params: {
@@ -197,6 +209,8 @@ export interface BackfillProgress {
 
 export interface SyncStatusResponse {
   enabled: boolean;
+  /** Whether tasks will actually run: the service started and sync is switched on. */
+  running: boolean;
   active_task?: {
     type: string;
     started_at: string;
@@ -282,7 +296,6 @@ export interface GitHubSettingsResponse {
     username: string;
     history_days: number;
     default_scope: GitHubScope;
-    pinned_repos: string[];
     contribution_range: string;
     sync_enabled: boolean;
     hot_interval_seconds: number;

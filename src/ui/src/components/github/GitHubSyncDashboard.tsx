@@ -36,6 +36,7 @@ export function GitHubSyncDashboard() {
   const [logEntries, setLogEntries] = useState<SyncLogEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [triggerError, setTriggerError] = useState("");
   const logEndRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(Date.now());
 
@@ -86,11 +87,13 @@ export function GitHubSyncDashboard() {
   }, [logEntries.length]);
 
   const handleTrigger = async (scope: "prs" | "teams" | "contributions" | "backfill") => {
+    setTriggerError("");
     try {
       await triggerGitHubSync(scope);
       setTimeout(refresh, 1000);
-    } catch {
-      // ignore
+    } catch (err: unknown) {
+      // The server refuses when sync isn't running, so nothing would run the task.
+      setTriggerError(toErrorMessage(err));
     }
   };
 
@@ -119,16 +122,18 @@ export function GitHubSyncDashboard() {
             width: 8,
             height: 8,
             borderRadius: "50%",
-            background: status?.enabled ? (activeTask ? "var(--accent)" : "#22c55e") : "#ef4444",
+            background: status?.running ? (activeTask ? "var(--accent)" : "#22c55e") : "#ef4444",
             animation: activeTask ? "pulse 1.5s ease-in-out infinite" : "none",
           }}
         />
         <span style={{ fontSize: 13, fontWeight: 500 }}>
           {!status?.enabled
             ? "Sync Engine Disabled"
-            : activeTask
-              ? `Syncing: ${TASK_LABELS[activeTask.type] || activeTask.type}`
-              : "Sync Engine Active"}
+            : !status.running
+              ? "Sync Engine Not Running"
+              : activeTask
+                ? `Syncing: ${TASK_LABELS[activeTask.type] || activeTask.type}`
+                : "Sync Engine Active"}
         </span>
         {activeTask && (
           <span style={{ fontSize: 11, color: "var(--fg3)" }}>
@@ -144,6 +149,8 @@ export function GitHubSyncDashboard() {
           Refresh
         </button>
       </div>
+
+      {triggerError && <div style={{ ...css.error, marginBottom: 16 }}>{triggerError}</div>}
 
       {/* Rate-limit blocked banner */}
       {blocked?.blocked && (

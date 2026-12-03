@@ -69,6 +69,7 @@ import {
   getIncompleteChunks,
   getTaskLastRunTimestamps,
   resetStaleInProgressChunks,
+  setSyncCursor,
   setTaskLastRun,
 } from "./githubRepo.js";
 import { syncChunk, syncOpenPrs } from "./prSyncer.js";
@@ -80,6 +81,18 @@ const mockedSetTaskLastRun = vi.mocked(setTaskLastRun);
 const mockedResetStaleInProgress = vi.mocked(resetStaleInProgressChunks);
 const mockedGetChunkStats = vi.mocked(getChunkStats);
 const mockedWriteSyncLog = vi.mocked(writeSyncLog);
+
+const config = (org: string, syncEnabled = true) =>
+  ({
+    token: "ghp_test",
+    org,
+    syncEnabled,
+    historyDays: 365,
+    chunkDays: 28,
+    chunkEpoch: "2024-01-01",
+    hotIntervalSeconds: 900,
+    warmIntervalSeconds: 3600,
+  }) as never;
 
 describe("computeNextRunAt", () => {
   it("returns now when no lastRun exists (first boot)", () => {
@@ -280,17 +293,6 @@ describe("GitHubSyncService", () => {
         chunk_end: new Date("2026-01-29"),
       }) as never;
     const taskTypes = async () => (await service.getStatus()).tasks.map((t) => t.type);
-    const config = (org: string) =>
-      ({
-        token: "ghp_test",
-        org,
-        syncEnabled: true,
-        historyDays: 365,
-        chunkDays: 28,
-        chunkEpoch: "2024-01-01",
-        hotIntervalSeconds: 900,
-        warmIntervalSeconds: 3600,
-      }) as never;
 
     beforeEach(() => {
       mockedGetTaskTimestamps.mockResolvedValue({});
@@ -347,6 +349,87 @@ describe("GitHubSyncService", () => {
       vi.mocked(resolveGitHubConfig).mockResolvedValue(config(""));
       await vi.advanceTimersByTimeAsync(30_000);
       expect(syncOpenPrs).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("hot-sync cursor", () => {
+    beforeEach(() => {
+      mockedGetTaskTimestamps.mockResolvedValue({});
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("TestOrg"));
+    });
+
+    it("is the time the sync started, so PRs updated during it are found next time", async () => {
+      const startedAt = Date.now();
+      // The sync takes five minutes.
+      vi.mocked(syncOpenPrs).mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 5 * 60_000);
+        return 0;
+      });
+
+      await service.start();
+      await vi.advanceTimersByTimeAsync(100);
+
+      const cursor = vi.mocked(setSyncCursor).mock.calls[0]?.[1];
+      expect(cursor?.getTime()).toBeGreaterThanOrEqual(startedAt);
+      expect(cursor?.getTime()).toBeLessThan(startedAt + 1_000);
+
+      await vi.advanceTimersByTimeAsync(900_000 + 10_000);
+      expect(syncOpenPrs).toHaveBeenLastCalledWith("ghp_test", "TestOrg", cursor);
+    });
+  });
+
+  describe("settings changed while the server runs", () => {
+    beforeEach(() => {
+      mockedGetTaskTimestamps.mockResolvedValue({});
+      mockedResetStaleInProgress.mockResolvedValue(0);
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("TestOrg"));
+    });
+
+    it("does no work while sync is switched off, and resumes when it's back on", async () => {
+      await service.start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await service.getStatus()).running).toBe(true);
+      vi.mocked(syncOpenPrs).mockClear();
+
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("TestOrg", false));
+      // Past the hot interval (900 s), when the next hot sync would be due.
+      await vi.advanceTimersByTimeAsync(1_000_000);
+      expect(syncOpenPrs).not.toHaveBeenCalled();
+      expect((await service.getStatus()).running).toBe(false);
+      expect(await service.triggerTask("hot-prs")).toBe(false);
+
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("TestOrg"));
+      expect(await service.triggerTask("hot-prs")).toBe(true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(syncOpenPrs).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts when an org is saved after a boot without one", async () => {
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("", false));
+      await service.start();
+      expect((await service.getStatus()).running).toBe(false);
+      expect(await service.triggerTask("hot-prs")).toBe(false);
+
+      vi.mocked(resolveGitHubConfig).mockResolvedValue(config("TestOrg"));
+      await service.reconcile();
+      expect((await service.getStatus()).running).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(syncOpenPrs).toHaveBeenCalledWith("ghp_test", "TestOrg", undefined);
+    });
+
+    it("starts one loop however often it's asked", async () => {
+      await Promise.all([service.reconcile(), service.reconcile(), service.start()]);
+      await service.reconcile();
+      expect(mockedGetTaskTimestamps).toHaveBeenCalledTimes(1);
+    });
+
+    it("isn't running when setting up the org fails", async () => {
+      mockedGetTaskTimestamps.mockRejectedValueOnce(new Error("mongo down"));
+      await expect(service.start()).rejects.toThrow("mongo down");
+      expect((await service.getStatus()).running).toBe(false);
+
+      await service.reconcile();
+      expect((await service.getStatus()).running).toBe(true);
     });
   });
 });

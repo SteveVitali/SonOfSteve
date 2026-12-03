@@ -53,7 +53,7 @@ import {
   removeDocumentRecord,
   updateKB,
 } from "./kbRepo.js";
-import { scheduleRaptorBuild } from "./raptor/treeBuilder.js";
+import { discardRaptorSummaries, scheduleRaptorBuild } from "./raptor/treeBuilder.js";
 import { runResearchPipeline } from "./research/pipeline.js";
 import { getStrategyConfig } from "./research/strategies.js";
 import {
@@ -634,6 +634,13 @@ export async function removeDocument(kbId: string, docName: string): Promise<boo
 
   // Remove from FTS keyword index
   deleteDocumentFromFTS(kbId, docName);
+
+  // RAPTOR summaries can quote the removed chunks: drop them now so the text
+  // leaves search at once, and rebuild the tree the way uploads do.
+  if (chunkCount > 0) {
+    await discardRaptorSummaries(kbId);
+    scheduleRaptorBuild(kbId, async () => (await findKB(kbId))?.chunk_count ?? 0);
+  }
 
   // Remove from MongoDB
   const removed = await removeDocumentRecord(kbId, docName);
