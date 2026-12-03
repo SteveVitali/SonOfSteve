@@ -377,15 +377,21 @@ Searches enabled knowledge bases by scope, with the worker token. The bundled wo
       "kb_name": "Design Docs",
       "kb_id": "uuid",
       "score": 0.87,
-      "rrf_score": 0.032,
+      "rrf_score": 0.0328,
+      "retrieval_source": "both",
+      "vector_rank": 1,
+      "keyword_rank": 1,
       "metadata": { "section": "Authentication Flow", "file_path": "design-docs/auth.md", "parent_dir": "design-docs" }
     }
   ]
 }
 ```
 
-- `score` — original similarity score (vector) or BM25 score (keyword-only hit)
-- `rrf_score` — Reciprocal Rank Fusion score when hybrid search is used (present only for hybrid results)
+- `score` — cosine similarity for `vector` and `both` hits, or the negated BM25 value for `keyword` hits (not on the same scale)
+- `rrf_score` — Reciprocal Rank Fusion score; results are ordered by it
+- `retrieval_source`, `vector_rank`, `keyword_rank` — which index found the chunk, and its 1-based rank in each
+
+See [Hybrid search](KNOWLEDGE_BASES.md#hybrid-search) for the two-stage routing and fusion.
 
 ---
 
@@ -1005,7 +1011,9 @@ POST /api/web/kb
 GET /api/web/kb?owner=default
 ```
 
-**Response:** `{ "kbs": [{ "kb_id": "...", "name": "...", ... }] }`
+`owner` is optional and only filters.
+
+**Response:** `{ "kbs": [{ "kb_id": "...", "name": "...", ... }], "raptor_status": { "<kb_id>": { "built": true, "levels": 3, ... } } }` — `raptor_status` has an entry for each KB that has had a RAPTOR build
 
 ### Get Knowledge Base
 
@@ -1023,7 +1031,7 @@ Returns the KB metadata and its list of ingested documents.
 PUT /api/web/kb/:id
 ```
 
-**Body:** Partial update — any of: `name`, `description`, `enabled`, `scopes`, `chunk_size`, `chunk_overlap`, `max_chunks_per_query`, `min_similarity_score`.
+**Body:** Partial update — any of: `name`, `description`, `enabled`, `scopes`, `chunk_size`, `chunk_overlap`, `max_chunks_per_query`, `min_similarity_score`, `embedding_model`. Chunk settings apply to later uploads only. `embedding_model` is stored but not used: ingestion and search always use the configured embedding model.
 
 **Response:** `{ "kb": { ... } }`
 
@@ -1033,7 +1041,7 @@ PUT /api/web/kb/:id
 DELETE /api/web/kb/:id
 ```
 
-Drops the vector table and removes all metadata.
+Drops the LanceDB table and the keyword index file, and deletes the KB's documents, upload jobs and record. Its `raptor_trees` status document is left behind.
 
 **Response:** `{ "ok": true }`
 
@@ -1044,48 +1052,44 @@ POST /api/web/kb/:id/ingest
 Content-Type: multipart/form-data
 ```
 
-Upload files for ingestion. Supports text files (`.md`, `.txt`, `.py`, `.ts`, etc.), PDFs (text extracted per page), archives (`.zip`, `.tar`, `.tar.gz`), and entire folders (via the web UI's folder picker). Archives and folders are auto-expanded and the directory hierarchy is preserved in vector metadata (`file_path`, `parent_dir`). Chunk content is enriched with breadcrumb paths before embedding for better retrieval.
+Upload files for ingestion (multipart field `files`). Supports text and code files (`.md`, `.txt`, `.py`, `.ts` and about 50 more; unknown extensions are read as text when they contain no NUL bytes), PDFs (text extracted per page, no OCR), archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`; tar must be POSIX ustar, uncompressed or gzip), and entire folders (via the web UI's folder picker). See [Ingestion](KNOWLEDGE_BASES.md#ingestion). Archives and folders are auto-expanded and the directory hierarchy is preserved in vector metadata (`file_path`, `parent_dir`). Chunk content is enriched with breadcrumb paths before embedding for better retrieval.
 
-Files are streamed to disk and processed by a background upload job, so the request returns as soon as the job exists. Limits (see [Configuration](CONFIGURATION.md#knowledge-base-embeddings)): up to `SOS_KB_MAX_FILES_PER_UPLOAD` files (default 50, else `400`) of at most `SOS_KB_MAX_UPLOAD_MB` each (default 50 MB, else `413`); each archive may expand to at most `SOS_KB_MAX_EXTRACTED_MB` (default 500 MB) across `SOS_KB_MAX_ARCHIVE_ENTRIES` entries (default 5000). Archives with absolute paths, `..` segments, links or special files are rejected and reported as a `file_error`.
+Files are streamed to disk and processed by a background upload job, so the request returns as soon as the job exists. A KB that had documents added gets a RAPTOR rebuild scheduled (`SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS` after the last upload). Limits (see [Configuration](CONFIGURATION.md#knowledge-base-embeddings)): up to `SOS_KB_MAX_FILES_PER_UPLOAD` files (default 50, else `400`) of at most `SOS_KB_MAX_UPLOAD_MB` each (default 50 MB, else `413`); each archive may expand to at most `SOS_KB_MAX_EXTRACTED_MB` (default 500 MB) across `SOS_KB_MAX_ARCHIVE_ENTRIES` entries (default 5000). Archives with absolute paths, `..` segments, links or special files are rejected and reported as a `file_error`.
 
 Documents are identified by name (the uploaded file's relative path, or `archive.zip/inner/path` for archive members). Uploading a document whose name already exists in the KB **replaces** it: its old chunks are removed from the vector store and keyword index and the document metadata and KB stats are updated, instead of adding a duplicate. Re-uploading an archive also removes documents for members that are no longer in it (unless the new archive fails to extract, in which case the previous version is kept).
 
 #### Streaming mode (NDJSON)
 
-When the request includes `Accept: text/x-ndjson`, the endpoint streams real-time per-file progress events as newline-delimited JSON instead of returning a single JSON response. Each line is a JSON object with a `type` field:
+When the request includes `Accept: text/x-ndjson`, the endpoint streams the job's progress as newline-delimited JSON. Each line is a JSON object with a `type` field:
 
 | Event type | Fields | Meaning |
 |---|---|---|
-| `start` | `total_uploads` | Ingestion beginning |
-| `file_start` | `file` | A file is being processed |
-| `file_done` | `file`, `chunks` | File successfully ingested |
-| `file_skip` | `file`, `reason` | File skipped (unsupported/empty) |
-| `file_error` | `file`, `error` | File failed |
-| `complete` | `documents_added`, `chunks_added`, `skipped`, `errors` | All files processed |
+| `job_created` | `job_id` | Always first |
+| `start` | `total_uploads` | Number of uploaded files (an archive counts as one) |
+| `file_start` | `file` | An uploaded file is being processed |
+| `file_done` | `file`, `chunks` | A document was stored (for an archive, one per member, named `archive.zip/inner/path`) |
+| `file_skip` | `file`, `reason` | `unsupported or empty`, or `no extractable content` |
+| `file_error` | `file`, `error` | A file failed, or an archive was rejected. `file: "_fatal"` means the request itself failed |
+| `complete` | `documents_added`, `chunks_added`, `skipped`, `errors` | All files processed. `skipped` and `errors` are always empty arrays: read the counts from the job's `summary` |
 
 **Example stream:**
 ```
-{"type":"start","total_uploads":3}
+{"type":"job_created","job_id":"..."}
+{"type":"start","total_uploads":2}
 {"type":"file_start","file":"docs/auth.md"}
 {"type":"file_done","file":"docs/auth.md","chunks":12}
 {"type":"file_start","file":"image.png"}
 {"type":"file_skip","file":"image.png","reason":"unsupported or empty"}
-{"type":"complete","documents_added":1,"chunks_added":12,"skipped":["image.png"],"errors":[]}
+{"type":"complete","documents_added":1,"chunks_added":12,"skipped":[],"errors":[]}
 ```
 
-#### Legacy mode (JSON)
+The server checks the job every 500 ms and ends the stream when the job finishes, or after 10 minutes while the job carries on. A client that disconnects stops receiving events; processing continues.
 
-Without the `Accept: text/x-ndjson` header, the endpoint returns a single JSON response after all files are processed:
+#### Without streaming
 
-**Response:**
-```json
-{
-  "documents_added": 3,
-  "chunks_added": 47,
-  "skipped": ["image.png"],
-  "errors": []
-}
-```
+Without the `Accept: text/x-ndjson` header, the endpoint returns at once and the job runs in the background. Poll [Get Upload Job](#get-upload-job) for the result.
+
+**Response (202):** `{ "job_id": "...", "status": "processing" }`
 
 ### List All Active Uploads
 
@@ -1095,7 +1099,7 @@ GET /api/web/kb/uploads/active
 
 Returns all in-progress upload jobs across all knowledge bases.
 
-**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "processing", "total_files": 5, "files_done": 3, ... }] }`
+**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "processing", "files": [...], ... }] }` (job objects as in [Get Upload Job](#get-upload-job))
 
 ### List KB Uploads
 
@@ -1103,9 +1107,9 @@ Returns all in-progress upload jobs across all knowledge bases.
 GET /api/web/kb/:id/uploads?active=true
 ```
 
-Returns upload jobs for a specific KB. When `active=true`, only returns in-progress jobs; otherwise returns recent jobs.
+Returns upload jobs for a specific KB. When `active=true`, only returns in-progress jobs; otherwise returns the 10 most recent.
 
-**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "complete", ... }] }`
+**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "completed", ... }] }`
 
 ### Get Upload Job
 
@@ -1113,9 +1117,28 @@ Returns upload jobs for a specific KB. When `active=true`, only returns in-progr
 GET /api/web/kb/:id/uploads/:jobId
 ```
 
-Returns a specific upload job's details and per-file status.
+Returns a specific upload job's details and per-file status. Jobs are deleted 24 hours after their last update.
 
-**Response:** `{ "job": { "job_id": "...", "kb_id": "...", "status": "complete", "total_files": 3, "files_done": 3, "files": [...] } }`
+**Response:**
+```json
+{
+  "job": {
+    "job_id": "uuid",
+    "kb_id": "uuid",
+    "status": "completed",
+    "files": [
+      { "name": "docs/auth.md", "status": "done", "chunks": 12 },
+      { "name": "image.png", "status": "skipped", "skip_reason": "unsupported or empty" }
+    ],
+    "summary": { "documents_added": 1, "chunks_added": 12, "skipped": 1, "errors": 0 },
+    "created_at": "...",
+    "updated_at": "..."
+  }
+}
+```
+
+- `status` — `processing`, `completed` or `failed`
+- `files[].status` — `pending`, `processing`, `done`, `skipped` or `error` (with `error`)
 
 ### Cross-KB Search (with routing metadata)
 
@@ -1123,7 +1146,7 @@ Returns a specific upload job's details and per-file status.
 POST /api/web/kb/search
 ```
 
-Search across all enabled knowledge bases using two-stage routing. Returns results plus routing metadata showing which KBs were probed and which passed the similarity threshold.
+Search the enabled knowledge bases whose scopes match `scopes` (default `["chat"]`; a KB scoped `all` always matches), optionally only those with a given `owner`. Uses two-stage routing: a top-1 vector probe per KB against `min_score` (or the KB's `min_similarity_score`), then hybrid search on the KBs that pass, `max_chunks` (or the KB's `max_chunks_per_query`) per KB, merged by RRF score and cut to `max_chunks` (default 10). Returns results plus routing metadata showing which KBs were probed and which passed. See [Hybrid search](KNOWLEDGE_BASES.md#hybrid-search).
 
 **Body:**
 ```json
@@ -1138,7 +1161,8 @@ Search across all enabled knowledge bases using two-stage routing. Returns resul
 **Response:**
 ```json
 {
-  "results": [{ "content": "...", "source_file": "...", "kb_name": "...", "kb_id": "...", "score": 0.87, "metadata": { "file_path": "docs/api/auth.md", "parent_dir": "docs/api" } }],
+  "results": [{ "content": "...", "source_file": "...", "kb_name": "...", "kb_id": "...", "score": 0.87, "rrf_score": 0.0328, "retrieval_source": "both", "vector_rank": 1, "keyword_rank": 1, "metadata": { "file_path": "docs/api/auth.md", "parent_dir": "docs/api" } }],
+  "retrieval_stats": { "vector_only": 0, "keyword_only": 0, "both": 1, "total": 1 },
   "routing": {
     "total_kbs": 3,
     "relevant_kbs": 2,
@@ -1156,11 +1180,11 @@ Search across all enabled knowledge bases using two-stage routing. Returns resul
 POST /api/web/kb/:id/search
 ```
 
-Search within a specific KB (for testing/debugging).
+Hybrid search within a specific KB (for testing/debugging). `limit` defaults to the KB's `max_chunks_per_query`. No similarity threshold is applied, and the KB's `enabled` flag and scopes are ignored.
 
 **Body:** `{ "query": "auth flow", "limit": 5 }`
 
-**Response:** `{ "results": [{ "content": "...", "source_file": "...", "score": 0.87, ... }] }`
+**Response:** `{ "results": [{ "content": "...", "source_file": "...", "score": 0.87, "rrf_score": 0.0328, ... }], "retrieval_stats": { "vector_only": 2, "keyword_only": 1, "both": 2, "total": 5 } }`
 
 ### List Document Chunks
 
@@ -1186,7 +1210,7 @@ GET /api/web/kb/:id/documents
 DELETE /api/web/kb/:id/documents/:name
 ```
 
-Removes a document and its chunks from both the vector store and MongoDB.
+Removes a document and its chunks from the vector store, the keyword index and MongoDB. If it had chunks, the KB's RAPTOR summaries are deleted at once (a build already running stops) and a rebuild is scheduled.
 
 **Response:** `{ "ok": true }`
 
@@ -1201,16 +1225,17 @@ Returns the current state of the SQLite FTS5 keyword index for a knowledge base.
 **Response:**
 ```json
 {
-  "kb_id": "uuid",
   "indexed": true,
-  "fts_rows": 47,
+  "fts_chunk_count": 47,
+  "vector_chunk_count": 47,
   "needs_rebuild": false
 }
 ```
 
 - `indexed` — whether an FTS index file exists for this KB
-- `fts_rows` — number of rows in the FTS index
-- `needs_rebuild` — heuristic: `true` if `fts_rows < kb.chunk_count` or if `kb.chunk_count > 0` and `indexed` is `false`
+- `fts_chunk_count` — number of rows in the FTS index
+- `vector_chunk_count` — the KB's `chunk_count` (level 0 chunks)
+- `needs_rebuild` — `true` if `fts_chunk_count < vector_chunk_count`, or if the index is missing while the KB has chunks
 
 ### Rebuild FTS Index
 
@@ -1218,15 +1243,17 @@ Returns the current state of the SQLite FTS5 keyword index for a knowledge base.
 POST /api/web/kb/:id/fts/rebuild
 ```
 
-Drops and rebuilds the FTS5 keyword index from all level-0 chunks in the vector store. Use this after schema changes or if the FTS index is out of sync.
+Drops and rebuilds the FTS5 keyword index from all level-0 chunks in the vector store (up to 1,000,000). Use this after schema changes or if the FTS index is out of sync. Needs no API key.
 
 **Response:**
 ```json
 {
   "ok": true,
-  "rows_indexed": 47
+  "chunks_indexed": 47
 }
 ```
+
+With `Accept: text/x-ndjson` it streams progress instead: `reading`, `read_complete` (`total`), `batch` (`indexed`, `total`, every 500 rows), then `complete` (`chunks_indexed`, `total`) or `error` (`error`).
 
 ---
 
@@ -1366,7 +1393,7 @@ Supports both `Accept: text/x-ndjson` (streaming) and standard JSON responses. J
 POST /api/web/kb/:id/raptor/build
 ```
 
-Triggers an asynchronous RAPTOR tree build for the specified knowledge base. Returns immediately; build runs in the background.
+Triggers an asynchronous RAPTOR tree build for the specified knowledge base. Returns immediately; build runs in the background. Needs the `research` capability. If a build is already running for the KB, the request is ignored (the response is the same). Every field of `config` is optional. `summary_model` defaults to the `raptorSummarization` model role (`SOS_RAPTOR_MODEL`, which inherits the research model). See [RAPTOR](KNOWLEDGE_BASES.md#raptor).
 
 **Body (optional):**
 ```json
@@ -1396,14 +1423,20 @@ Returns the current RAPTOR build status for a knowledge base.
 {
   "status": {
     "built": true,
+    "building": false,
     "levels": 3,
-    "nodes_per_level": { "1": 24, "2": 5, "3": 1 },
-    "total_nodes": 30,
+    "nodes_per_level": { "0": 190, "1": 24, "2": 3 },
+    "total_nodes": 217,
     "last_built": "2026-03-04T...",
     "build_duration_ms": 45000
   }
 }
 ```
+
+- `levels`, `nodes_per_level` and `total_nodes` include level 0 (the chunks).
+- While a build runs, `building` is `true` and the status also has `phase` (`Loading chunks`, `Clustering` or `Summarizing`), `current_level`, `estimated_total_levels`, `clusters_completed`, `clusters_total` and `build_started_at`.
+- `error_message` says why the last build failed.
+- A KB that never had a build returns `{ "built": false, "levels": 0, "nodes_per_level": {}, "total_nodes": 0 }`.
 
 ### Get RAPTOR Tree Nodes
 
@@ -1411,7 +1444,7 @@ Returns the current RAPTOR build status for a knowledge base.
 GET /api/web/kb/:id/raptor/tree
 ```
 
-Returns all RAPTOR tree nodes (level > 0) for visualization. Leaf-level (level 0) chunks are not included.
+Returns the RAPTOR summary nodes (level > 0, up to 10,000) for visualization, plus the level 0 chunks that level 1 summaries point to, so the tree can be expanded down to its leaves.
 
 **Response:**
 ```json
@@ -1422,8 +1455,8 @@ Returns all RAPTOR tree nodes (level > 0) for visualization. Leaf-level (level 0
       "level": 1,
       "children_ids": ["child-uuid-1", "child-uuid-2"],
       "content": "Summary of clustered chunks...",
-      "source_file": "docs/auth.md",
-      "section": "Authentication"
+      "source_file": "__raptor_L1__",
+      "section": "RAPTOR Level 1 Summary"
     }
   ]
 }
