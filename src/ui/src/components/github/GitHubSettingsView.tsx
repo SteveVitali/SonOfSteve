@@ -12,10 +12,18 @@ import {
   listGitHubTeams,
   saveGitHubSettings,
 } from "../../api.js";
+import { invalidateNamespace } from "../../hooks/useApiCache.js";
 import { css } from "../../styles/theme.js";
 import { toErrorMessage } from "../../utils/format.js";
+import { RANGE_OPTIONS } from "./GitHubContributionsView.js";
 import { TeamCombobox } from "./TeamCombobox.js";
 import { TeamMemberRoster } from "./TeamMemberRoster.js";
+
+/** PR and contribution results cached under the old team, username or defaults are stale. */
+function dropCachedResults(): void {
+  invalidateNamespace("github-prs");
+  invalidateNamespace("github-contributions");
+}
 
 export function GitHubSettingsView() {
   const [settings, setSettings] = useState<GitHubSettingsResponse | null>(null);
@@ -30,6 +38,7 @@ export function GitHubSettingsView() {
   const [username, setUsername] = useState("");
   const [historyDays, setHistoryDays] = useState(365);
   const [defaultScope, setDefaultScope] = useState<GitHubScope>("me");
+  const [contributionRange, setContributionRange] = useState("30d");
   const [syncEnabled, setSyncEnabled] = useState(true);
 
   // Teams list (for combobox)
@@ -48,6 +57,7 @@ export function GitHubSettingsView() {
       setUsername(res.resolved.username);
       setHistoryDays(res.resolved.history_days);
       setDefaultScope(res.resolved.default_scope);
+      setContributionRange(res.resolved.contribution_range);
       setSyncEnabled(res.resolved.sync_enabled);
     } catch (err: unknown) {
       setError(toErrorMessage(err));
@@ -80,8 +90,10 @@ export function GitHubSettingsView() {
         username,
         history_days: historyDays,
         default_scope: defaultScope,
+        contribution_range: contributionRange,
         sync_enabled: syncEnabled,
       });
+      dropCachedResults();
       setSaveMsg("Team saved!");
       setTimeout(() => setSaveMsg(""), 3000);
       refresh();
@@ -100,8 +112,10 @@ export function GitHubSettingsView() {
         username,
         history_days: historyDays,
         default_scope: defaultScope,
+        contribution_range: contributionRange,
         sync_enabled: syncEnabled,
       });
+      dropCachedResults();
       setSaveMsg("Settings saved!");
       setTimeout(() => setSaveMsg(""), 3000);
       refresh();
@@ -216,6 +230,24 @@ export function GitHubSettingsView() {
               <option value="me">Me</option>
               <option value="team">My Team</option>
               <option value="org">My Org</option>
+            </select>
+          </div>
+
+          <div style={css.field}>
+            <label htmlFor="contribution-range" style={css.label}>
+              Default Contributions Range
+            </label>
+            <select
+              id="contribution-range"
+              style={css.select}
+              value={contributionRange}
+              onChange={(e) => setContributionRange(e.target.value)}
+            >
+              {RANGE_OPTIONS.map((r) => (
+                <option key={r.key} value={r.key}>
+                  {r.label}
+                </option>
+              ))}
             </select>
           </div>
 

@@ -86,7 +86,11 @@ export interface GitHubContribution {
   synced_at: Date;
 }
 
-export type SyncChunkStatus = "pending" | "in_progress" | "complete" | "failed";
+/**
+ * "partial": fetched, but some days exceeded GitHub's 1,000-result search cap,
+ * so PRs are missing. Not retried, since the same searches would hit the cap.
+ */
+export type SyncChunkStatus = "pending" | "in_progress" | "complete" | "partial" | "failed";
 
 export interface GitHubSyncChunk {
   _id: string; // "prs:octo-org:2025-07-07..2025-08-04"
@@ -136,7 +140,6 @@ export interface GitHubSettings {
   username: string;
   history_days: number;
   default_scope: "me" | "team" | "org";
-  pinned_repos: string[];
   contribution_range: string;
   sync_enabled: boolean;
 }
@@ -162,6 +165,8 @@ export interface RateLimitStatus {
 
 export interface SyncStatusResponse {
   enabled: boolean;
+  /** Whether tasks will actually run: the service started and sync is switched on. */
+  running: boolean;
   active_task?: {
     type: string;
     started_at: string;
@@ -198,6 +203,9 @@ export interface ChunkInfo {
 }
 
 export type GitHubScope = "me" | "team" | "org";
+
+/** What a scope is missing when it can't be applied ("me" without a username, "team" without a team). */
+export type GitHubScopeNeeds = "username" | "team";
 
 export interface GitHubPrsQuery {
   scope: GitHubScope;
@@ -267,4 +275,9 @@ export interface ContributionsResponse {
   leaderboard: LeaderboardEntry[];
   leaderboard_totals?: LeaderboardTotals;
   data_source: "cache" | "partial-cache";
+  /** The scope and range applied, which are the saved defaults when the request gave none. */
+  scope: GitHubScope;
+  range: string;
+  /** Set, with empty results, when the scope can't be applied. */
+  needs?: GitHubScopeNeeds;
 }

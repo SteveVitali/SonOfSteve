@@ -141,15 +141,24 @@ describe("executeResearch", () => {
     );
   });
 
-  it("falls back to raw context when synthesis fails", async () => {
-    mockResearch.mockResolvedValue(makeResearchResult());
+  it("replies with a plain notice, not the retrieved text, when synthesis fails", async () => {
+    mockResearch.mockResolvedValue(
+      makeResearchResult({
+        chunks: [makeChunk("<!channel> raw chunk text"), makeChunk("second chunk")],
+      }),
+    );
     mockSynthesize.mockRejectedValue(new Error("LLM unavailable"));
 
     const action = makeAction({ query: "test" });
     const execDef: ResearchExecution = { ...baseExecDef, show_trace: false };
     const result = await executeResearch(action, makeCtx(), execDef);
 
-    expect(result.reply).toContain("Raw context from the pipeline.");
+    expect(result.reply).toBe(
+      "I found 2 relevant passages in the knowledge bases but couldn't write an answer from them. Please try again in a moment.",
+    );
+    expect(result.reply).not.toContain("Raw context from the pipeline.");
+    expect(result.reply).not.toContain("raw chunk text");
+    expect(result.reply).not.toContain("LLM unavailable");
   });
 
   it("skips synthesis when no chunks are returned", async () => {

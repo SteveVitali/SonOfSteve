@@ -5,6 +5,7 @@
 import type { KBScope, KBSearchResult } from "../../../../shared/kbTypes.js";
 import { createLogger } from "../../../../shared/logger.js";
 import type { ResearchConfig } from "../../../../shared/researchTypes.js";
+import { wrapUntrustedContext } from "../../../../shared/untrusted.js";
 import { getEmbeddingProvider } from "../../embeddings.js";
 import { searchFTS } from "../../ftsStore.js";
 import { compareByFusedScore, hybridSearch } from "../../hybridSearch.js";
@@ -14,6 +15,14 @@ import { searchKBTable } from "../../vectorStore.js";
 import type { LLMClient, ToolDefinition } from "../llmClient.js";
 
 const log = createLogger("server:kb:research:agentTools");
+
+/**
+ * Chunk text in a tool result or a tool's own prompt is document content, not
+ * instructions: wrap it so a document can't steer the agent or the evaluator.
+ */
+function wrapChunks(formatted: string): string {
+  return wrapUntrustedContext(formatted, "knowledge base documents");
+}
 
 // ─── Tool definitions for the LLM ──────────────────────────────
 
@@ -239,7 +248,10 @@ async function executeSearchKB(
     )
     .join("\n\n");
 
-  return { result: `Found ${topResults.length} results:\n\n${formatted}`, chunks: topResults };
+  return {
+    result: `Found ${topResults.length} results:\n\n${wrapChunks(formatted)}`,
+    chunks: topResults,
+  };
 }
 
 async function executeSearchSpecificKB(
@@ -279,7 +291,7 @@ async function executeSearchSpecificKB(
       .join("\n\n");
 
     return {
-      result: `Found ${results.length} results in "${kbName}":\n\n${formatted}`,
+      result: `Found ${results.length} results in "${kbName}":\n\n${wrapChunks(formatted)}`,
       chunks: results,
     };
   } catch (err) {
@@ -340,7 +352,7 @@ async function executeKeywordSearch(
     .join("\n\n");
 
   return {
-    result: `Found ${topResults.length} keyword matches:\n\n${formatted}`,
+    result: `Found ${topResults.length} keyword matches:\n\n${wrapChunks(formatted)}`,
     chunks: topResults,
   };
 }
@@ -400,7 +412,7 @@ For each result, provide:
 Respond as JSON: {"evaluations": [{"index": 1, "score": 5, "relevance": "correct", "reason": "..."}]}
 Respond ONLY with valid JSON, no markdown fences.`,
         },
-        { role: "user", content: `Question: ${question}\n\nResults:\n${resultsBlock}` },
+        { role: "user", content: `Question: ${question}\n\nResults:\n${wrapChunks(resultsBlock)}` },
       ],
       { json_mode: true },
     );
@@ -507,7 +519,7 @@ async function executeGenerateHyde(
       .join("\n\n");
 
     return {
-      result: `Generated hypothetical answer:\n"${hydeText.slice(0, 200)}"\n\nSearched with HyDE embedding — found ${topResults.length} results:\n\n${formatted}`,
+      result: `Generated hypothetical answer:\n"${hydeText.slice(0, 200)}"\n\nSearched with HyDE embedding — found ${topResults.length} results:\n\n${wrapChunks(formatted)}`,
       chunks: topResults,
     };
   } catch (err) {

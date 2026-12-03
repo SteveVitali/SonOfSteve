@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { markdownToSlack, neutralizeBroadcastMentions, slackToMarkdown } from "./slackMarkdown.js";
+import {
+  markdownToSlack,
+  neutralizeBroadcastMentions,
+  neutralizeChatMarkup,
+  slackToMarkdown,
+} from "./slackMarkdown.js";
 
 describe("slackToMarkdown", () => {
   it("converts Slack bold *text* to markdown **text**", () => {
@@ -116,5 +121,29 @@ describe("neutralizeBroadcastMentions", () => {
 
   it("is applied by markdownToSlack", () => {
     expect(markdownToSlack("# Hi <!channel>")).toBe("*Hi @channel*");
+  });
+});
+
+describe("neutralizeChatMarkup", () => {
+  it("leaves ordinary brackets, ampersands and parentheses alone", () => {
+    const title = "[WIP] R&D: fix cache (closes #12)";
+    expect(neutralizeChatMarkup(title)).toBe(title);
+  });
+
+  it("turns angle brackets into look-alikes so Slack sees no links or mentions", () => {
+    const out = neutralizeChatMarkup("see <https://evil.example|docs> cc <@U123> <!here>");
+    expect(out).toBe("see ‹https://evil.example|docs› cc ‹@U123› ‹!here›");
+    expect(markdownToSlack(out)).not.toMatch(/[<>]/);
+    expect(slackToMarkdown(out)).not.toContain("](");
+  });
+
+  it("breaks markdown masked links, which markdownToSlack would turn into Slack links", () => {
+    const out = neutralizeChatMarkup("read [the docs](https://evil.example)");
+    expect(out).toBe("read [the docs] (https://evil.example)");
+    expect(markdownToSlack(out)).not.toContain("<https://evil.example");
+  });
+
+  it("stops Slack from decoding entities into different characters", () => {
+    expect(neutralizeChatMarkup("&lt;@U123&gt; &amp; Q&A")).toBe("＆lt;@U123＆gt; ＆amp; Q&A");
   });
 });

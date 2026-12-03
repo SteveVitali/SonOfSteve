@@ -277,8 +277,8 @@ actions:
           from the user's message to extract the raw GitHub handle.
       time_range:
         type: string
-        description: Time range like '7d', '2w', '30d', or 'YYYY-MM-DD..YYYY-MM-DD'. Defaults to 7d for recaps and merged PR
-          queries.
+        description: Time range like '7d', '2w', '3m' (30-day months), '1y', or 'YYYY-MM-DD..YYYY-MM-DD' (both dates
+          included). Defaults to 7d for recaps and merged PR queries.
       org:
         type: string
         description: GitHub org slug. Only needed for team queries if overriding the default.

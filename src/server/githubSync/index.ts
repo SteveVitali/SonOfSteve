@@ -14,6 +14,7 @@ export {
 export { rebuildContributions } from "./contributionSyncer.js";
 export type { ResolvedGitHubConfig } from "./githubConfig.js";
 export {
+  detectTokenLogin,
   getGitHubConfigSync,
   invalidateSettingsCache,
   resolveGitHubConfig,

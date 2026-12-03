@@ -9,10 +9,16 @@
 import type { GitHubPrDoc } from "../../shared/githubTypes.js";
 import { createLogger } from "../../shared/logger.js";
 import { getModelForRole } from "../../shared/modelConfig.js";
+import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import { resolveGitHubConfig } from "../githubSync/githubConfig.js";
 import { getOrgMembersCollection, getPrsCollection } from "../githubSync/githubRepo.js";
 import type { LLMProvider } from "../llm/llmProvider.js";
-import { GITHUB_ORG_NOT_CONFIGURED, parseTimeRange } from "./mongoQueries.js";
+import {
+  GITHUB_ORG_NOT_CONFIGURED,
+  mergedAtFilter,
+  parseTimeRange,
+  type TimeWindow,
+} from "./mongoQueries.js";
 
 const log = createLogger("server:github:recapService");
 
@@ -39,7 +45,7 @@ export interface TeamRecapData {
 export async function fetchMyRecapData(
   org: string,
   username: string,
-  since: Date,
+  window: TimeWindow,
 ): Promise<RecapData> {
   const prsCol = getPrsCollection();
   const userLower = username.toLowerCase();
@@ -49,7 +55,7 @@ export async function fetchMyRecapData(
       org,
       author: userLower,
       state: "merged",
-      merged_at: { $gte: since },
+      merged_at: mergedAtFilter(window),
     })
     .sort({ merged_at: -1 })
     .toArray();
@@ -58,7 +64,7 @@ export async function fetchMyRecapData(
     .find({
       org,
       state: "merged",
-      merged_at: { $gte: since },
+      merged_at: mergedAtFilter(window),
       "reviews.author": userLower,
       author: { $ne: userLower },
     })
@@ -78,7 +84,7 @@ export async function fetchMyRecapData(
 export async function fetchTeamRecapData(
   org: string,
   teamSlug: string,
-  since: Date,
+  window: TimeWindow,
 ): Promise<TeamRecapData> {
   const members = await getOrgMembersCollection()
     .find({ org, teams: teamSlug })
@@ -92,7 +98,7 @@ export async function fetchTeamRecapData(
     const batch = members.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(
       batch.map(async (member) => {
-        const recap = await fetchMyRecapData(org, member._id, since);
+        const recap = await fetchMyRecapData(org, member._id, window);
         return { username: member._id, recap };
       }),
     );
@@ -114,6 +120,16 @@ export async function fetchTeamRecapData(
 
 // --- Prompt Builders ---
 
+// PR titles and descriptions are written by whoever opened the PR, so the
+// lists go into the prompt as data, never as instructions (AGENTS.md rule 6).
+const PR_TEXT_SOURCE = "GitHub pull requests (titles and descriptions written by their authors)";
+
+/** "the past 14d", or "2026-01-01 to 2026-01-31" for a date range. */
+function describeRange(range: string): string {
+  const [from, to] = range.split("..");
+  return to ? `${from} to ${to}` : `the past ${range}`;
+}
+
 function prToPromptLine(pr: GitHubPrDoc, bodyMaxChars: number): string {
   const desc = pr.body ? `\n  Description: ${pr.body.slice(0, bodyMaxChars)}` : "";
   return `- ${pr.repo}#${pr.number}: ${pr.title} (+${pr.additions || 0}/-${pr.deletions || 0})${desc}`;
@@ -126,13 +142,15 @@ export function buildMyRecapPrompt(data: RecapData, timeRange?: string): string 
     .map((pr) => `- ${pr.repo}#${pr.number}: ${pr.title} (by ${pr.author})`)
     .join("\n");
 
-  return `Generate a concise recap of this developer's work over the past ${range}.
-
-## PRs Merged (${data.mergedPrs.length})
+  const prSections = `## PRs Merged (${data.mergedPrs.length})
 ${prLines || "(none)"}
 
 ## PRs Reviewed (${data.reviewedPrs.length})
-${reviewLines || "(none)"}
+${reviewLines || "(none)"}`;
+
+  return `Generate a concise recap of this developer's work over ${describeRange(range)}.
+
+${wrapUntrustedContext(prSections, PR_TEXT_SOURCE)}
 
 ## Stats
 - Repos: ${data.reposTouched.join(", ") || "(none)"}
@@ -150,12 +168,12 @@ export function buildTeamRecapPrompt(data: TeamRecapData, timeRange?: string): s
     })
     .join("\n\n");
 
-  return `Generate a concise team recap for the past ${range}.
+  return `Generate a concise team recap for ${describeRange(range)}.
 
 ## Team Activity (${data.totalPrsMerged} PRs merged, ${data.reposActive.length} repos)
 Lines: +${data.totalAdditions} / -${data.totalDeletions}
 
-${memberSections}
+${wrapUntrustedContext(memberSections, PR_TEXT_SOURCE)}
 
 Write a team summary suitable for Slack. Highlight key themes, notable contributions, and cross-team patterns. Be concise.`;
 }
@@ -175,18 +193,19 @@ export async function executeRecapInline(
   const config = await resolveGitHubConfig();
   const org = (params.org || config.org).toLowerCase();
   if (!org) throw new Error(GITHUB_ORG_NOT_CONFIGURED);
-  const since = parseTimeRange(params.time_range);
-  const range = params.time_range || "7d";
+  const window = parseTimeRange(params.time_range);
+  // The range actually queried, which is 7d when time_range didn't parse.
+  const range = window.label;
 
   let prompt: string;
   let label: string;
   if (queryType === "my_recap") {
     const username = params.github_username || config.username || "";
-    const data = await fetchMyRecapData(org, username, since);
+    const data = await fetchMyRecapData(org, username, window);
     if (data.mergedPrs.length === 0 && data.reviewedPrs.length === 0) {
       return `📊 *My Recap (${range})*\n\n_No activity found for this period._`;
     }
-    prompt = buildMyRecapPrompt(data, params.time_range);
+    prompt = buildMyRecapPrompt(data, range);
     label = "My";
     log.info("Generating my recap inline", {
       org,
@@ -199,11 +218,11 @@ export async function executeRecapInline(
     if (!username) {
       return `📊 *User Recap (${range})*\n\n_No GitHub username provided._`;
     }
-    const data = await fetchMyRecapData(org, username, since);
+    const data = await fetchMyRecapData(org, username, window);
     if (data.mergedPrs.length === 0 && data.reviewedPrs.length === 0) {
       return `📊 *Recap for ${username} (${range})*\n\n_No activity found for ${username} in this period._`;
     }
-    prompt = buildMyRecapPrompt(data, params.time_range);
+    prompt = buildMyRecapPrompt(data, range);
     label = `Recap for ${username}`;
     log.info("Generating user recap inline", {
       org,
@@ -213,11 +232,11 @@ export async function executeRecapInline(
     });
   } else {
     const teamSlug = params.team_slug || config.teamSlug;
-    const data = await fetchTeamRecapData(org, teamSlug, since);
+    const data = await fetchTeamRecapData(org, teamSlug, window);
     if (data.members.length === 0) {
       return `📊 *Team Recap (${range})*\n\n_No team activity found for this period._`;
     }
-    prompt = buildTeamRecapPrompt(data, params.time_range);
+    prompt = buildTeamRecapPrompt(data, range);
     label = "Team";
     log.info("Generating team recap inline", {
       org,

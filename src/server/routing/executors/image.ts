@@ -1,6 +1,7 @@
 import { createLogger } from "../../../shared/logger.js";
 import { getModelForRole } from "../../../shared/modelConfig.js";
 import type { ResearchConfig } from "../../../shared/researchTypes.js";
+import { wrapUntrustedContext } from "../../../shared/untrusted.js";
 import { storeGeneratedImage } from "../../chat/imageStore.js";
 import { searchKnowledgeBases } from "../../kb/kbService.js";
 import { StepRecorder } from "../../kb/research/auditLog.js";
@@ -10,7 +11,7 @@ import type { CommandContext, CommandResult } from "../../slack/commandExecutor.
 import type { RoutedAction } from "../../slack/messageRouter.js";
 import type { GenerateImageExecution } from "../routingTypes.js";
 import { renderTemplate } from "../template.js";
-import { appendReply, getImageGenProvider, getRecapProvider, tplCtx } from "./context.js";
+import { appendReply, getImageGenProvider, tplCtx } from "./context.js";
 
 const log = createLogger("server:routing:executors");
 
@@ -21,7 +22,9 @@ const DEFAULT_KB_MIN_SCORE = 0.5;
 /**
  * Search KBs with the image prompt, filter by score threshold, run the
  * research evaluator to keep only "correct" chunks, then use an LLM call
- * to rewrite the prompt with KB context baked in.
+ * to rewrite the prompt with KB context baked in. Both LLM calls go to the
+ * research LLM client: the research model is served there, not by the
+ * routing provider.
  *
  * Returns the original prompt unchanged when:
  * - No KB results found
@@ -53,10 +56,12 @@ async function enrichImagePromptWithKB(
       return prompt;
     }
 
-    // 3. Run the research evaluator to classify chunks as correct/incorrect/ambiguous
+    // 3. Run the research evaluator to classify chunks as correct/incorrect/ambiguous.
+    // Without a research LLM client there is no rewrite either, so a missing
+    // one ends enrichment here (the outer catch keeps the original prompt).
+    const researchLLM = getResearchLLMClient();
     let relevantChunks = aboveThreshold;
     try {
-      const researchLLM = getResearchLLMClient();
       // Create a no-op StepRecorder (throwaway session for audit purposes)
       const noopSession = {
         session_id: "image-enrich",
@@ -104,30 +109,34 @@ async function enrichImagePromptWithKB(
       relevantChunks = aboveThreshold.slice(0, 5);
     }
 
-    // 4. Enrichment LLM call — rewrite the prompt with KB context
-    const kbContext = relevantChunks
-      .slice(0, 5)
-      .map((r) => r.content)
-      .join("\n---\n");
+    // 4. Enrichment LLM call — rewrite the prompt with KB context. Chunks are
+    // document text, so they are wrapped as data rather than instructions.
+    const kbContext = wrapUntrustedContext(
+      relevantChunks
+        .slice(0, 5)
+        .map((r) => r.content)
+        .join("\n---\n"),
+      "knowledge base documents",
+    );
 
-    const enrichmentModel = getModelForRole("research");
-    const response = await getRecapProvider()!.chat({
-      model: enrichmentModel,
-      maxTokens: 1024,
-      system:
-        "You are an image prompt writer. You will receive an image generation prompt and relevant context " +
-        "from a knowledge base. Rewrite the prompt to incorporate any useful visual details from the context. " +
-        "Output ONLY the rewritten prompt — no commentary, no preamble.",
-      tools: [],
-      messages: [
+    const response = await researchLLM.chat(
+      [
+        {
+          role: "system",
+          content:
+            "You are an image prompt writer. You will receive an image generation prompt and relevant context " +
+            "from a knowledge base. Rewrite the prompt to incorporate any useful visual details from the context. " +
+            "Output ONLY the rewritten prompt — no commentary, no preamble.",
+        },
         {
           role: "user",
           content: `Image prompt:\n${prompt}\n\nKnowledge base context:\n${kbContext}`,
         },
       ],
-    });
+      { max_tokens: 1024 },
+    );
 
-    const enriched = response.text?.trim();
+    const enriched = response.content.trim();
     if (enriched) {
       log.info("Image prompt enriched with KB context", {
         original_length: prompt.length,
@@ -153,7 +162,6 @@ export async function executeGenerateImage(
   execDef: GenerateImageExecution,
 ): Promise<CommandResult> {
   const imageGenProvider = getImageGenProvider();
-  const recapLlmProvider = getRecapProvider();
   if (!imageGenProvider?.generateImage) {
     const reply = renderTemplate(
       execDef.reply_unsupported ||
@@ -174,7 +182,7 @@ export async function executeGenerateImage(
     }
 
     // Enrich prompt with KB context when kb_scopes is configured
-    if (execDef.kb_scopes?.length && recapLlmProvider) {
+    if (execDef.kb_scopes?.length) {
       const minScore = execDef.kb_min_score ?? DEFAULT_KB_MIN_SCORE;
       prompt = await enrichImagePromptWithKB(prompt, execDef.kb_scopes, minScore);
     }

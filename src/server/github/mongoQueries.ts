@@ -113,13 +113,12 @@ async function myMergedPrs(
   username: string,
   timeRange?: string,
 ): Promise<GitHubPrDoc[]> {
-  const since = parseTimeRange(timeRange);
   return getPrsCollection()
     .find({
       org,
       state: "merged",
       author: username,
-      merged_at: { $gte: since },
+      merged_at: mergedAtFilter(parseTimeRange(timeRange)),
     })
     .sort({ merged_at: -1 })
     .limit(100)
@@ -161,20 +160,66 @@ async function getTeamMemberLogins(org: string, teamSlug: string): Promise<strin
   return members.map((m) => m._id);
 }
 
-/**
- * Parse a relative time range string like "7d", "2w", "1m" into a Date.
- * Returns the start date (now minus the range). Defaults to 7 days.
- * Only relative ranges are supported (e.g. "7d", "2w", "3m").
- */
-export function parseTimeRange(timeRange?: string): Date {
-  if (!timeRange) return new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+/** The period a merged-PR query or recap covers. */
+export interface TimeWindow {
+  since: Date;
+  /** Exclusive end; unset means up to now. */
+  until?: Date;
+  /** The range actually used, for headers: "14d", "1y" or "2026-01-01..2026-01-31". */
+  label: string;
+}
 
-  const match = timeRange.match(/^(\d+)([dwm])$/);
-  if (!match) return new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const val = parseInt(match[1], 10);
-  const unit = match[2];
-  const days = unit === "w" ? val * 7 : unit === "m" ? val * 30 : val;
-  return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_RANGE_DAYS = 7;
+const UNIT_DAYS: Record<string, number> = { d: 1, w: 7, m: 30, y: 365 };
+
+/**
+ * Parse the `github` action's `time_range`, in the forms routing-config.default.yaml
+ * tells the model to use: a relative range ("7d", "2w", "3m", "1y"; a month is
+ * 30 days, a year 365) or an inclusive UTC date range ("2026-01-01..2026-01-31").
+ * Anything else gets the default 7 days, and the label says 7d, so a reply never
+ * names a range it didn't query.
+ */
+export function parseTimeRange(timeRange?: string): TimeWindow {
+  const input = timeRange?.trim();
+  if (input) {
+    const window = parseRelativeRange(input) ?? parseDateRange(input);
+    if (window) return window;
+    log.warn("Unsupported time_range, using the default", { timeRange: input });
+  }
+  return {
+    since: new Date(Date.now() - DEFAULT_RANGE_DAYS * DAY_MS),
+    label: `${DEFAULT_RANGE_DAYS}d`,
+  };
+}
+
+function parseRelativeRange(input: string): TimeWindow | null {
+  const match = input.match(/^(\d+)([dwmy])$/);
+  if (!match) return null;
+  const since = new Date(Date.now() - Number(match[1]) * UNIT_DAYS[match[2]] * DAY_MS);
+  // A count too large for a Date gives an invalid one.
+  return Number.isNaN(since.getTime()) ? null : { since, label: input };
+}
+
+function parseDateRange(input: string): TimeWindow | null {
+  const match = input.match(/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
+  if (!match) return null;
+  const since = utcDay(match[1]);
+  const lastDay = utcDay(match[2]);
+  if (!since || !lastDay || lastDay < since) return null;
+  // The last day is included, so the window ends when the next day starts.
+  return { since, until: new Date(lastDay.getTime() + DAY_MS), label: input };
+}
+
+/** Midnight UTC on a YYYY-MM-DD date; null for a date that doesn't exist, like 2025-02-30. */
+function utcDay(ymd: string): Date | null {
+  const day = new Date(`${ymd}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(ymd) ? day : null;
+}
+
+/** MongoDB filter on `merged_at` for a window. */
+export function mergedAtFilter(window: TimeWindow): { $gte: Date; $lt?: Date } {
+  return window.until ? { $gte: window.since, $lt: window.until } : { $gte: window.since };
 }
 
 let readinessCache: { org: string; data: SyncReadiness; at: number } | null = null;

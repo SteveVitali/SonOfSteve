@@ -11,6 +11,7 @@ import type {
   ContributionsResponse,
   GitHubPrDoc,
   GitHubScope,
+  GitHubScopeNeeds,
   LeaderboardEntry,
   LeaderboardTotals,
   SyncLogCategory,
@@ -20,6 +21,7 @@ import { createLogger } from "../../shared/logger.js";
 import type { JobDoc } from "../../shared/types.js";
 import type { ServerConfig } from "../config.js";
 import {
+  detectTokenLogin,
   getChunkStats,
   getContributionsCollection,
   getGitHubSettings,
@@ -32,6 +34,7 @@ import {
   getSyncChunksCollection,
   getTeamsCollection,
   invalidateSettingsCache,
+  type ResolvedGitHubConfig,
   resolveGitHubConfig,
   saveGitHubSettings,
   subscribeSyncLog,
@@ -42,6 +45,32 @@ const log = createLogger("server:api:github");
 
 function qstr(v: unknown): string {
   return typeof v === "string" ? v : Array.isArray(v) ? String(v[0]) : String(v ?? "");
+}
+
+/**
+ * The author filter for a scope: one login, a team's logins, or none for the
+ * whole org. A scope that can't be applied says what it needs and matches
+ * nothing, rather than silently widening to the whole org.
+ */
+async function scopeAuthorFilter(
+  config: ResolvedGitHubConfig,
+  scope: GitHubScope,
+  team: string,
+): Promise<{ match?: string | { $in: string[] }; needs?: GitHubScopeNeeds }> {
+  if (scope === "me") {
+    const username = config.username || (await detectTokenLogin(config.token));
+    return username ? { match: username.toLowerCase() } : { match: { $in: [] }, needs: "username" };
+  }
+  if (scope === "team") {
+    if (!team) return { match: { $in: [] }, needs: "team" };
+    const members = await getOrgMembersCollection()
+      .find({ org: config.org.toLowerCase(), teams: team })
+      .project({ _id: 1 })
+      .toArray();
+    // A team with no synced members matches nothing.
+    return { match: { $in: members.map((m) => m._id) } };
+  }
+  return {}; // "org": everyone
 }
 
 export function createGitHubRoutes(_config: ServerConfig): Router {
@@ -71,23 +100,11 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
         filter.state = state;
       }
 
-      // Scope filter
-      if (scope === "me") {
-        const username = config.username?.toLowerCase();
-        if (username) {
-          filter.author = username;
-        }
-      } else if (scope === "team" && team) {
-        // Get team members from org_members collection
-        const members = await getOrgMembersCollection()
-          .find({ org, teams: team })
-          .project({ _id: 1 })
-          .toArray();
-        const logins = members.map((m) => m._id);
-        // Always set author filter for team scope — empty list → no results
-        filter.author = logins.length > 0 ? { $in: logins } : { $in: [] };
+      // Scope filter. An explicit author replaces it.
+      const scoped = author ? {} : await scopeAuthorFilter(config, scope, team);
+      if (scoped.match) {
+        filter.author = scoped.match;
       }
-      // scope === "org" → no author filter (show all)
 
       // Optional filters
       if (author) {
@@ -173,6 +190,8 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
       res.json({
         prs,
         total,
+        scope,
+        needs: scoped.needs,
         data_source: dataSource,
         backfill_progress: {
           completed: stats.completed,
@@ -219,21 +238,12 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
         date: { $gte: startDate, $lte: endDate },
       };
 
+      // Scope filter. An explicit login replaces it.
+      const scoped = login ? {} : await scopeAuthorFilter(config, scope, team);
       if (login) {
         matchFilter.login = login.toLowerCase();
-      } else if (scope === "me") {
-        const username = config.username?.toLowerCase();
-        if (username) {
-          matchFilter.login = username;
-        }
-      } else if (scope === "team" && team) {
-        const members = await getOrgMembersCollection()
-          .find({ org, teams: team })
-          .project({ _id: 1 })
-          .toArray();
-        const logins = members.map((m) => m._id);
-        // Always set login filter for team scope — empty list → no results
-        matchFilter.login = logins.length > 0 ? { $in: logins } : { $in: [] };
+      } else if (scoped.match) {
+        matchFilter.login = scoped.match;
       }
 
       const contribCol = getContributionsCollection();
@@ -383,6 +393,9 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
         leaderboard,
         leaderboard_totals: leaderboardTotals,
         data_source: dataSource as any,
+        scope,
+        range,
+        needs: scoped.needs,
       };
 
       res.json(response);
@@ -508,6 +521,7 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
 
       const response: SyncStatusResponse = {
         enabled: serviceStatus.enabled,
+        running: serviceStatus.running,
         active_task: serviceStatus.active_task ?? undefined,
         rate_limit_blocked: rateLimitBlocked,
         backfill,
@@ -616,24 +630,32 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
       const scope = req.body?.scope as string;
       const syncService = getGitHubSyncService();
 
+      let triggered: boolean;
       switch (scope) {
         case "prs":
-          await syncService.triggerTask("hot-prs");
+          triggered = await syncService.triggerTask("hot-prs");
           break;
         case "teams":
-          await syncService.triggerTask("org-sync");
+          triggered = await syncService.triggerTask("org-sync");
           break;
         case "contributions":
-          await syncService.triggerTask("contributions");
+          triggered = await syncService.triggerTask("contributions");
           break;
         case "backfill":
-          await syncService.triggerTask("backfill-chunk");
+          triggered = await syncService.triggerTask("backfill-chunk");
           break;
         default:
           res.status(400).json({ error: `Unknown scope: ${scope}` });
           return;
       }
 
+      if (!triggered) {
+        res.status(409).json({
+          error:
+            "GitHub sync isn't running. It needs SOS_GITHUB_TOKEN, an org, and background sync switched on in Git → Settings.",
+        });
+        return;
+      }
       res.json({ ok: true, triggered: scope });
     } catch (err: unknown) {
       log.error("GitHub sync trigger error", { error: (err as Error).message });
@@ -676,7 +698,6 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
           username: config.username,
           history_days: config.historyDays,
           default_scope: config.defaultScope,
-          pinned_repos: config.pinnedRepos,
           contribution_range: config.contributionRange,
           sync_enabled: config.syncEnabled,
           hot_interval_seconds: config.hotIntervalSeconds,
@@ -710,7 +731,6 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
         username: true,
         history_days: true,
         default_scope: true,
-        pinned_repos: true,
         contribution_range: true,
         sync_enabled: true,
       };
@@ -724,6 +744,16 @@ export function createGitHubRoutes(_config: ServerConfig): Router {
 
       await saveGitHubSettings(filtered as any);
       invalidateSettingsCache();
+
+      // An org saved after a boot without one, or sync switched back on,
+      // starts sync now instead of at the next restart.
+      try {
+        await getGitHubSyncService().reconcile();
+      } catch (err: unknown) {
+        log.warn("GitHub sync didn't start after saving settings", {
+          error: (err as Error).message,
+        });
+      }
 
       res.json({ ok: true });
     } catch (err: unknown) {
