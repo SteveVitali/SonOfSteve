@@ -802,9 +802,12 @@ Sends a user message and returns Steve's LLM-routed reply. May trigger job creat
 {
   "userMessage": { "id": "...", "role": "user", "text": "...", "at": "..." },
   "assistantMessage": { "id": "...", "role": "assistant", "text": "...", "at": "...", "action": { "command": "create_job", "task_id": "..." } },
-  "action": { "command": "create_job", "taskId": "..." }
+  "action": { "command": "create_job", "taskId": "..." },
+  "memoryMeta": { "memories_used": 3, "facts_used": 2, "reflections_used": 1, "profile_loaded": true, "memory_context": "..." }
 }
 ```
+
+`memoryMeta` is present when the routing prompt got any retrieved context or the user profile (see [MEMORY.md](MEMORY.md#chat-indicator)). Its counts are counts of context lines, and `memory_context` is the whole context block. It isn't stored with the conversation.
 
 ### Poll for Updates
 
@@ -1635,13 +1638,17 @@ Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes ta
 
 ## Memory System Endpoints (`/api/web/memory`)
 
+How memory works, and what each setting does, is in [MEMORY.md](MEMORY.md).
+
+`POST` routes answer **503** `{ "error": "...", "capability": "memory" }` until the embedding and LLM keys are set. Memory belongs to the owner: the routes that take an `owner` (stats, memories, search, reflect, profile, episodes) use the primary owner ID when it is omitted, and answer **400** `{ "error": "Unknown owner" }` unless it is one of the configured owner IDs (the Slack and Discord owners, or `owner` on a web-only install). Routes for a single memory or episode answer 404 for anyone else's.
+
 ### Get Memory Stats
 
 ```
-GET /api/web/memory/stats
+GET /api/web/memory/stats?owner=<owner id>
 ```
 
-Returns aggregate statistics about the memory system.
+Returns aggregate statistics about the memory system. `total_memories` and `memories_by_type` include invalidated memories and the reflection checkpoint. `last_extraction_at` is the newest episode's time, and only if that episode is `extracted`; `last_reflection_at` is the newest active reflection's `updated_at`.
 
 **Response:**
 ```json
@@ -1662,7 +1669,7 @@ Returns aggregate statistics about the memory system.
 GET /api/web/memory/memories?type=fact&limit=50&offset=0&tag=code_style
 ```
 
-All query params are optional. Only active (non-invalidated) memories are returned by default.
+All query params are optional. Only active (non-invalidated) memories are returned unless `include_invalidated=true`. Results are sorted by `updated_at`, newest first.
 
 **Query params:**
 - `type` — filter by memory type: `fact`, `reflection`, or `user_profile`
@@ -1670,6 +1677,7 @@ All query params are optional. Only active (non-invalidated) memories are return
 - `offset` (default: 0)
 - `tag` — filter to memories containing this tag
 - `include_invalidated` — `true` to include invalidated memories as well
+- `owner` — one of the owner's IDs (default: the primary owner)
 
 **Response:**
 ```json
@@ -1685,7 +1693,7 @@ All query params are optional. Only active (non-invalidated) memories are return
 GET /api/web/memory/memories/:memory_id
 ```
 
-Returns a single memory note and its linked memories.
+Returns a single memory note and its linked memories (links come from memory evolution).
 
 **Response:**
 ```json
@@ -1703,22 +1711,20 @@ Returns a single memory note and its linked memories.
 POST /api/web/memory/search
 ```
 
-Hybrid search combining vector similarity, keyword matching, recency, importance, and access frequency via Reciprocal Rank Fusion.
+Hybrid search. The 25 nearest vector matches and the 25 best keyword (BM25) matches are merged with Reciprocal Rank Fusion to pick 25 candidates; those are ranked by a composite of similarity, recency, importance and access count, using the effective memory config. Keyword rank decides only which memories are candidates. Invalidated memories are never returned. See [MEMORY.md](MEMORY.md#memory-search).
 
 **Body:**
 ```json
 {
   "query": "TypeScript configuration preferences",
-  "owner": "global",
   "memory_types": ["fact", "reflection"],
   "tags": ["code_style"],
   "limit": 10,
-  "min_score": 0.3,
-  "include_invalidated": false
+  "min_score": 0.3
 }
 ```
 
-Only `query` is required. All other fields are optional.
+Only `query` is required. `limit` defaults to `retrieval_max_memories` (8) and `min_score` to `retrieval_min_score` (0.3). `owner` is optional, as above. Type and tag filters (any of the given tags) are applied to the 25 candidates.
 
 **Response:**
 ```json
@@ -1727,13 +1733,15 @@ Only `query` is required. All other fields are optional.
     "memory": { "memory_id": "...", "content": "...", ... },
     "score": 0.82,
     "similarity_score": 0.75,
-    "keyword_score": 0.6,
+    "keyword_score": 3.1,
     "recency_score": 0.95,
     "importance_score": 0.7,
     "access_score": 0.3
   }]
 }
 ```
+
+`score` is the composite. `similarity_score` is 0 for a memory found only by keyword. `keyword_score` is the negated FTS5 `bm25()` value (unbounded, absent when there was no keyword match) and is not part of `score`.
 
 ### Trigger Reflection
 
@@ -1743,7 +1751,7 @@ POST /api/web/memory/reflect
 
 Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters recent episodes, generates higher-level insights, and updates the user profile. Unlike the scheduled run, it reviews the latest 200 episodes whether or not an earlier run saw them; it still needs at least `reflection_min_episodes` of them, and does nothing while reflection is disabled.
 
-**Body (optional):** `{ "owner": "global" }`
+**Body (optional):** `{ "owner": "<owner id>" }`
 
 **Response:**
 ```json
@@ -1763,7 +1771,7 @@ Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters re
 DELETE /api/web/memory/memories/:memory_id
 ```
 
-Soft-deletes a memory by setting `invalidated_at`. The memory is **not** physically deleted — it remains in the database but is excluded from search results and context injection.
+Soft-deletes a memory by setting `invalidated_at`. The memory is **not** physically deleted: it stays in MongoDB and in the vector and keyword indexes, but is excluded from search results and context injection. There is no endpoint to undo it.
 
 **Response (200):** `{ "ok": true }`
 **Response (404):** `{ "error": "Memory not found" }`
@@ -1774,7 +1782,7 @@ Soft-deletes a memory by setting `invalidated_at`. The memory is **not** physica
 PUT /api/web/memory/memories/:memory_id
 ```
 
-Manually edit a memory's content, importance, or tags. If content or tags change, the memory is re-embedded in both the vector store and FTS index.
+Manually edit a memory's content, importance, or tags. If `content` or `tags` is sent, the memory is re-embedded in both the vector store and FTS index. The body isn't validated.
 
 **Body:** Partial update — any of: `content`, `importance`, `tags`.
 
@@ -1792,13 +1800,13 @@ Manually edit a memory's content, importance, or tags. If content or tags change
 ### Get User Profile
 
 ```
-GET /api/web/memory/profile?owner=global
+GET /api/web/memory/profile?owner=<owner id>
 ```
 
 Returns the synthesized user profile memory note, or `null` if no profile exists yet.
 
 **Query params:**
-- `owner` (optional) — filter to a specific owner
+- `owner` (optional) — one of the owner's IDs (default: the primary owner)
 
 **Response:** `{ "profile": { "memory_id": "...", "memory_type": "user_profile", "content": "...", ... } }`
 **Response (no profile):** `{ "profile": null }`
@@ -1809,12 +1817,13 @@ Returns the synthesized user profile memory note, or `null` if no profile exists
 GET /api/web/memory/episodes?limit=50&offset=0&action=chat
 ```
 
-Lists interaction episodes (records of user interactions across all platforms).
+Lists interaction episodes, newest first: the owner's Slack and Discord mentions and every web chat message.
 
 **Query params:**
 - `limit` (default: 50, max: 100)
 - `offset` (default: 0)
 - `action` — filter by routed action (e.g., `chat`, `create_job`, `kb_search`)
+- `owner` — one of the owner's IDs (default: the primary owner)
 
 **Response:**
 ```json
@@ -1830,7 +1839,7 @@ Lists interaction episodes (records of user interactions across all platforms).
 GET /api/web/memory/episodes/:episode_id
 ```
 
-Returns a single episode and the memory notes extracted from it.
+Returns a single episode and every memory note that lists it in `source_episodes`: facts extracted or updated from it, reflections and the profile that cite it, including invalidated notes.
 
 **Response:**
 ```json
@@ -1848,7 +1857,7 @@ Returns a single episode and the memory notes extracted from it.
 GET /api/web/memory/config
 ```
 
-Returns the current effective memory configuration (env var defaults merged with any persisted MongoDB overrides).
+Returns the current effective memory configuration (env var defaults merged with any persisted MongoDB overrides). `extraction_model` and `extraction_min_turns` are returned but have no effect: memory LLM calls use the `memory` model role.
 
 **Response:**
 ```json
@@ -1875,7 +1884,7 @@ Returns the current effective memory configuration (env var defaults merged with
 PUT /api/web/memory/config
 ```
 
-Persists partial config overrides to MongoDB. Merged with env var defaults at read time.
+Persists partial config overrides to MongoDB, merged with env var defaults at read time, and applies the result immediately (turning memory on for the first time opens its stores). Unknown keys and values of the wrong type are dropped; numbers must be finite and ≥ 0. Each key sent stays an override until the config is reset.
 
 **Body:** Partial `MemoryConfig` — any subset of fields.
 
