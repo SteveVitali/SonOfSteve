@@ -24,7 +24,9 @@ vi.mock("../embeddings.js", () => ({
   getEmbeddingProvider: () => ({ dimensions: 4, embed }),
 }));
 
-const { buildRaptorTree, scheduleRaptorBuild } = await import("./treeBuilder.js");
+const { buildRaptorTree, discardRaptorSummaries, scheduleRaptorBuild } = await import(
+  "./treeBuilder.js"
+);
 const { summarizeCluster } = await import("./summarizer.js");
 const { createResearchLLMClient } = await import("../research/llmClient.js");
 
@@ -117,6 +119,42 @@ describe("RAPTOR rebuilds", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("discarding summaries removes every level above 0 and keeps the chunks", async () => {
+    statuses.clear();
+    await buildRaptorTree("kb-raptor", 12);
+    expect((await listKBRecordsAtLevel("kb-raptor", 1, 1000)).length).toBeGreaterThan(0);
+
+    await discardRaptorSummaries("kb-raptor");
+
+    expect(await listKBRecordsAtLevel("kb-raptor", 1, 1000)).toHaveLength(0);
+    expect(await listKBRecordsAtLevel("kb-raptor", 2, 1000)).toHaveLength(0);
+    expect(await listKBRecordsAtLevel("kb-raptor", 0, 1000)).toHaveLength(12);
+  });
+
+  it("a build running when a document is removed stops without storing summaries", async () => {
+    statuses.clear();
+    // The removal lands while the build is summarizing chunks it already loaded.
+    vi.mocked(summarizeCluster).mockImplementationOnce(async (chunks) => {
+      await discardRaptorSummaries("kb-raptor");
+      return `summary of ${chunks.length}`;
+    });
+    await expect(buildRaptorTree("kb-raptor", 12)).rejects.toThrow("removed");
+    expect(await listKBRecordsAtLevel("kb-raptor", 1, 1000)).toHaveLength(0);
+    expect(statuses.get("kb-raptor")).toMatchObject({ building: false });
+  });
+
+  it("summaries written just after a removal are deleted again", async () => {
+    statuses.clear();
+    // The removal lands after summarizing, while the level's summaries are embedded,
+    // so its own delete runs before they are written.
+    embed.mockImplementationOnce(async (texts: string[]) => {
+      await discardRaptorSummaries("kb-raptor");
+      return texts.map(() => [0.5, 0.5, 0, 0]);
+    });
+    await expect(buildRaptorTree("kb-raptor", 12)).rejects.toThrow("removed");
+    expect(await listKBRecordsAtLevel("kb-raptor", 1, 1000)).toHaveLength(0);
   });
 
   it("debounces automatic rebuilds: a burst of uploads leads to one build", async () => {
