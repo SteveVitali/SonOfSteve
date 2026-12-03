@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { commitAll, getDiff, hasChanges, hasNewCommits, push } from "./git.js";
+import { commitAll, getBranchDiff, hasChanges, hasNewCommits, push } from "./git.js";
 
 /** A real git repo in a temp dir whose path contains a space. */
 describe("git helpers (real git)", () => {
@@ -22,7 +22,6 @@ describe("git helpers (real git)", () => {
   it("handles paths with spaces and commit messages with shell syntax", () => {
     writeFileSync(path.join(dir, "a.txt"), "hello\n");
     expect(hasChanges(dir)).toBe(true);
-    expect(getDiff(dir)).toContain("+hello");
 
     const canary = path.join(dir, "PWNED");
     const message = `fix: \`touch ${canary}\` $(touch ${canary})`;
@@ -34,6 +33,28 @@ describe("git helpers (real git)", () => {
       execFileSync("git", ["-C", dir, "log", "-1", "--format=%s"], { encoding: "utf-8" }).trim(),
     ).toBe(message);
     expect(hasChanges(dir)).toBe(false);
+  });
+
+  it("diffs the agent's commits and uncommitted work against the base branch", () => {
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", dir, ...args], { encoding: "utf-8" });
+    const remote = path.join(path.dirname(dir), "remote.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    writeFileSync(path.join(dir, "base.txt"), "base\n");
+    commitAll(dir, "base");
+    git("remote", "add", "origin", remote);
+    git("push", "-q", "origin", "main");
+    git("fetch", "-q", "origin");
+
+    writeFileSync(path.join(dir, "committed.txt"), "committed\n");
+    commitAll(dir, "agent commit");
+    writeFileSync(path.join(dir, "new.txt"), "uncommitted\n");
+
+    const diff = getBranchDiff(dir, "main");
+    expect(diff).toContain("+committed");
+    expect(diff).toContain("+uncommitted");
+    expect(diff).not.toContain("+base");
+    expect(getBranchDiff(dir, "$(id)")).toBe("");
   });
 
   it("refuses unsafe branch names before running git", () => {

@@ -79,7 +79,7 @@ flowchart LR
 2. A task is queued. Complex tasks get a read-only planning run first, and wait for your confirmation.
 3. A worker claims the job with a lease and renews it while it works. If the worker dies, the lease expires and another worker picks the job up.
 4. The worker takes a worktree slot for the repository and runs Claude Code in it, in a sandbox.
-5. It runs your lint and test commands, then a second Claude run reviews the diff as a code reviewer and fixes what it finds.
+5. It runs your lint and test commands, then a second Claude run reviews the branch's diff as a code reviewer and fixes what it finds. Both happen whether or not the agent committed its work itself.
 6. It commits, pushes, and opens a pull request: a draft unless the repo's registry entry sets `draft_by_default: false`.
 7. It watches GitHub Actions and makes a limited number of attempts to fix failures.
 8. Progress goes to the thread and the web UI, with each Claude run's live output and cost.
