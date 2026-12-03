@@ -63,7 +63,7 @@ More in [ARCHITECTURE](docs/ARCHITECTURE.md).
 - **Web UI**: jobs with timelines and cost, live agent output, workers, chat, and editors for repos, models and routing actions.
 - **Routing you can change**: actions and the bot's [persona](docs/PERSONA.md) live in `routing-config.yaml`, and an [eval](src/evals/routing/README.md) checks how well a model routes to them.
 
-**Experimental**, and off until you add the keys or settings they need ([which keys](docs/CONFIGURATION.md#which-keys-you-need)): knowledge bases and research over them, memory, image generation, and a cached view of your GitHub org's activity.
+**Knowledge layer**, on once you add an OpenAI-compatible key ([which keys](docs/CONFIGURATION.md#which-keys-you-need)): knowledge bases with hybrid vector + BM25 search and RAPTOR indexing, agentic RAG research over them, long-term memory, and context assembly that reranks both into chat replies and, optionally, coding jobs. Also image generation, and a cached view of your GitHub org's activity (needs a GitHub token and org).
 
 ```
 @SonOfSteve fix the broken date test in my-app

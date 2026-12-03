@@ -33,7 +33,7 @@ export function CapabilityNotice({ name }: { name: CapabilityName }) {
         color: "var(--fg2)",
       }}
     >
-      <strong>Experimental module, off.</strong> {reason} Then restart the server.
+      <strong>Not configured.</strong> {reason} Then restart the server.
     </div>
   );
 }
