@@ -33,10 +33,16 @@ body:
       label: Relevant log lines
       description: From the server, or `$SOS_WORKSPACE_ROOT/logs/worker.log`.
       render: text
+  - type: textarea
+    id: registry
+    attributes:
+      label: Repo registry entry
+      description: The `repo-registry.yaml` entry for the repo involved, with secrets removed.
+      render: yaml
   - type: input
     id: version
     attributes:
       label: Version and system
-      description: Output of `git rev-parse --short HEAD`, your operating system, and how you run it (chat platform, container worker).
+      description: Output of `git rev-parse --short HEAD`, your operating system, and how you run it (chat platform, number of workers, container worker).
     validations:
       required: true

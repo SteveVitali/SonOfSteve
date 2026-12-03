@@ -1,6 +1,6 @@
 # Changelog
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
@@ -17,6 +17,7 @@ A pass over the knowledge layer and the GitHub Hub, after auditing the docs agai
 
 ### Fixed
 
+- **Development:** `npm run test:coverage` works. Its coverage provider, `@vitest/coverage-v8`, wasn't installed ([#155](https://github.com/SteveVitali/SonOfSteve/pull/155)).
 - **Jobs:** the worker's lint and test run and the self-review pass also run when the agent commits its work itself. They were skipped, so `SOS_REQUIRE_LOCAL_TESTS_BEFORE_PR` didn't apply either ([#150](https://github.com/SteveVitali/SonOfSteve/pull/150)).
 - **Jobs:** the summary's file stats cover the whole branch. They showed only the last commit, which after a review or CI fix left out the agent's own changes ([#153](https://github.com/SteveVitali/SonOfSteve/pull/153)).
 - **Context assembly:** the memory settings in the UI are honoured, and deep escalation is capped ([#70](https://github.com/SteveVitali/SonOfSteve/pull/70)).
@@ -35,6 +36,7 @@ A pass over the knowledge layer and the GitHub Hub, after auditing the docs agai
 - The knowledge layer is described by what it needs, not as experimental ([#68](https://github.com/SteveVitali/SonOfSteve/pull/68)).
 - Screenshots of the Jobs, Knowledge, Research, Chats and Memory tabs in the README, from a demo built on this repo's own docs.
 - API: creating a chat returns the conversation with `conversation_id`, not `id`.
+- A final check of the old docs against the new: CONTRIBUTING's recipes name every list a new research strategy, LLM provider, CI provider or job field must join; it no longer says the logger redacts env values or that web chat gets every job event. SECURITY covers where keys live and Atlas network access. ARCHITECTURE describes repo hints and per-job CI fixes as they work.
 
 ## 0.1.0 (2026-12-03): the first public release
 

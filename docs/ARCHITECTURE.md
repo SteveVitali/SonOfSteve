@@ -140,7 +140,7 @@ A React + Vite SPA that calls `/api/web/*` endpoints. Authenticated via the same
 - **Chats** — conversational interface using the same LLM routing as Slack; can create jobs, check status, and chat
 - **Jobs** — list with filters (status, user, search), detail view with full event timeline and cost metrics, create/cancel/retry/delete, respond-to-PR-comments
 - **Workers** — live worker health dashboard with per-loop status, spawn new workers, shutdown, live log terminal with Claude output streaming via SSE
-- **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (synced PRs with a Me / My Team / My Org scope, state filter, sorting and job triggers), **Contributions** (summary, weekly chart and leaderboard), **Sync** (engine state, backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (form editor for the worker repo registry), and **Settings** (token status, org, username, history depth, default scope and range, sync switch, team picker and roster)
+- **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (synced PRs with a Me / My Team / My Org scope, state filter, sorting and job triggers), **Contributions** (summary, weekly chart and leaderboard), **Sync** (engine state, backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (form editor for the worker repo registry; each repo's card shows how many worktree slots are busy, and lists each slot with the job holding it and since when, from `GET /api/web/worktrees`), and **Settings** (token status, org, username, history depth, default scope and range, sync switch, team picker and roster)
 - **Knowledge** — create/manage knowledge bases, upload documents or folders (with real-time per-file progress), test hybrid search in the search playground, configure scopes and chunking parameters, **RAPTOR tree** visualization (build/rebuild indices, interactive cluster hierarchy explorer). See [KNOWLEDGE_BASES.md](KNOWLEDGE_BASES.md)
 - **Research** — global research config (chat strategy and token budget saved to routing-config.yaml; they apply only to system prompts that use the legacy `{KB_CONTEXT}` placeholder, not the default `{CONTEXT}`), **Research Playground** (run queries with simple/deep/agent strategies and an optional model, with live NDJSON progress and the pipeline timeline), **Strategy Comparison** (all strategies side by side on one query), and **Research History** (paginated session browser with timeline drill-down). See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md)
 - **Memory** — browse and search persistent memories (facts, reflections, user profiles), view interaction episodes with extracted memories and feedback signals, manually edit or invalidate memories, trigger reflection, and edit memory system configuration
@@ -231,7 +231,7 @@ This means there is **no single point of failure** for job execution — as long
    g. Runs self-review: feeds the branch's diff (uncommitted work and any commits the agent made itself) through Claude as a Staff Engineer reviewer, fixes issues
    h. Commits, pushes, creates PR via gh CLI
    i. Polls CI via gh pr checks
-   j. If CI fails and ci_fix=on, runs bounded fix loop (max N attempts)
+   j. If CI fails and the job's `ci_fix_enabled` is on (the default), runs a bounded fix loop (up to `SOS_MAX_CI_FIX_ATTEMPTS`)
    k. Calls /complete or /fail on server
    l. Releases worktree slot back to pool
 6. Server:
@@ -256,7 +256,7 @@ Workers **never** hold Slack or Discord tokens. All platform communication goes 
 The file `repo-registry.yaml` maps logical repo IDs to git URLs, detection keywords, commands, and CI config.
 
 **Resolution order:**
-1. Explicit `repo=<id>` hint in task text → direct lookup
+1. `repo_hint` → direct lookup by registry ID. The routing model fills it from the message (there is no `repo=` syntax), and the web form has a field for it. A hint that matches no entry falls through to keywords
 2. Keyword matching: count keyword hits in task text, pick highest score
 3. If ambiguous (tie), pick first match and emit warning event
 
