@@ -19,7 +19,7 @@
  * ┌──────────────────────┬──────────────────────────────┬──────────────────────────────────┐
  * │ Role                 │ Default model                │ Env override                     │
  * ├──────────────────────┼──────────────────────────────┼──────────────────────────────────┤
- * │ routing              │ claude-sonnet-5-5            │ SOS_LLM_MODEL                    │
+ * │ routing              │ claude-haiku-5-5             │ SOS_LLM_MODEL                    │
  * │ titleGeneration      │ (inherits routing)           │ SOS_TITLE_MODEL                  │
  * │ research             │ gpt-4.1-mini                 │ SOS_RESEARCH_LLM_MODEL           │
  * │ raptorSummarization  │ (inherits research)          │ SOS_RAPTOR_MODEL                 │
@@ -87,7 +87,8 @@ export interface ResolvedProviderSettings {
 // ─── Defaults ───────────────────────────────────────────────────
 
 /** Claude model IDs use hyphens ("claude-sonnet-5-5"); dotted names are LiteLLM aliases. */
-const DEFAULT_ROUTING_MODEL = "claude-sonnet-5-5";
+// Matched Sonnet 5.5 on the routing eval at about 1/20 of the cost (src/evals/routing).
+const DEFAULT_ROUTING_MODEL = "claude-haiku-5-5";
 const DEFAULT_RESEARCH_MODEL = "gpt-4.1-mini";
 const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
 const DEFAULT_IMAGE_MODEL = "gpt-image-1";

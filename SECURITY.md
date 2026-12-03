@@ -46,6 +46,7 @@ Telling an LLM that text is untrusted lowers the risk of prompt injection; it do
 | Coding jobs | Anthropic, through Claude Code | Files the agent reads, task text, attachments | Yes |
 | Routing and titles | Your LLM provider | Messages, thread context, recent job summaries | For chat |
 | Git and pull requests | GitHub | Code, PR text, comments | Yes |
+| CI fix runs | Anthropic, through Claude Code | The end of failed GitHub Actions logs, with known secret formats removed | When CI fails and fixing is on |
 | Knowledge bases | Your embedding provider | Document chunks and queries | Off without a key |
 | Research, memory, context | Your OpenAI-compatible provider | Conversation excerpts, stored facts, document chunks | Off without a key |
 | Image generation | Your image provider | Prompts | Off without a key |
