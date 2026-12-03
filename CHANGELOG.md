@@ -11,6 +11,7 @@ A pass over the knowledge layer and the GitHub Hub, after auditing the docs agai
 - Retrieved knowledge-base text, memories, profiles, PR titles and descriptions are wrapped as untrusted data in every prompt that uses them, including research, the context reranker, memory pipelines and GitHub recaps ([#70](https://github.com/SteveVitali/SonOfSteve/pull/70), [#73](https://github.com/SteveVitali/SonOfSteve/pull/73), [#74](https://github.com/SteveVitali/SonOfSteve/pull/74), [#76](https://github.com/SteveVitali/SonOfSteve/pull/76)).
 - `wrapUntrustedContext` skips only blocks it produced itself, so text can't skip wrapping by imitating a wrapper ([#79](https://github.com/SteveVitali/SonOfSteve/pull/79)).
 - System prompt placeholders are filled literally, in one pass, so retrieved text can't expand `$&`-style patterns or other placeholders ([#80](https://github.com/SteveVitali/SonOfSteve/pull/80)).
+- `owner_only` in the routing config is honoured. It was ignored, so a reply action marked owner-only stayed open to everyone ([#145](https://github.com/SteveVitali/SonOfSteve/pull/145)).
 - Error text in chat replies is redacted, put on one line and capped at 300 characters ([#81](https://github.com/SteveVitali/SonOfSteve/pull/81)).
 - Research replies never post raw chunks ([#74](https://github.com/SteveVitali/SonOfSteve/pull/74)). Plan jobs get knowledge context only with `SOS_JOB_KB_CONTEXT=true`, and untrusted thread messages are marked in job prompts ([#72](https://github.com/SteveVitali/SonOfSteve/pull/72)).
 
