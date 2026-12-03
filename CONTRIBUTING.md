@@ -52,7 +52,7 @@ For anything large, open an issue first. Security problems go through [SECURITY.
 | A worker event | `WorkerEventType` in `src/shared/types.ts`, `handleWorkerEvent` in `jobService.ts`, and `slack/formatting.ts` if it notifies |
 | A CI provider | Implement `CIProvider` (`src/worker/executor/ci/ciProvider.ts`) and register it in `ci/index.ts` |
 | An LLM provider | Implement `LLMProvider` (`src/server/llm/llmProvider.ts`) and register it in `llm/index.ts` |
-| An endpoint | `workerRoutes.ts`, `webRoutes.ts`, `chatRoutes.ts` or `kbRoutes.ts`, then the client (`src/worker/apiClient.ts` or `src/ui/src/api.ts`) |
+| An endpoint | `workerRoutes.ts`, `webRoutes.ts`, `chatRoutes.ts` or `kbRoutes.ts`, then the client (`src/worker/apiClient.ts`, or the area's file in `src/ui/src/api/`) |
 | A routing action | `routing-config.default.yaml`; see [ARCHITECTURE](docs/ARCHITECTURE.md). Add a case to `src/evals/routing/cases.yaml` |
 
 ## Good first contributions
