@@ -308,7 +308,9 @@ Server fetches a Discord thread on behalf of the worker (workers don't hold Disc
 POST /api/worker/context
 ```
 
-Assembles unified context from both Knowledge Bases and Memory for injection into LLM prompts. Searches KB and Memory in parallel, normalizes results into a common format, optionally cross-ranks via an LLM listwise reranker with sufficiency assessment, and automatically escalates to deep research when context is insufficient.
+Assembles unified context from both Knowledge Bases and Memory for injection into LLM prompts. Searches KB and Memory in parallel, normalizes results into a common format, cross-ranks them via an LLM listwise reranker with sufficiency assessment when both return results, and escalates to deep research when the reranker finds them insufficient. The bundled worker calls it for coding and plan jobs only when `SOS_JOB_KB_CONTEXT=true`, always with `allowDeep: false`. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md#worker-endpoint).
+
+The route takes `owner` from the body, so the internal token (also the web login token unless `SOS_WEB_TOKEN` is set) can read any owner's memory context. This is by design.
 
 **Body:**
 ```json
@@ -322,10 +324,12 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 ```
 
 - `query` (required) — the user's query text
-- `owner` (required) — owner ID (e.g., Slack user ID) for memory retrieval
-- `scopes` (required) — KB scope filter array
+- `owner` (required) — owner ID (e.g., Slack user ID) for memory retrieval. The job-queue ID (`SOS_OWNER_ID`) is mapped to the primary owner ID; any other ID is used as given
+- `scopes` (required) — KB scope filter array (values aren't validated)
 - `allowDeep` (optional, default: `true`) — whether to allow automatic escalation to deep research. `SOS_CONTEXT_DEEP_ENABLED=false` turns escalation off whatever this says
-- `maxTokens` (optional, default: from config) — shared token budget for the final context string
+- `maxTokens` (optional, default: from config) — shared token budget for the final context string; used only if it is a number
+
+**Errors:** 400 `{ "error": "query is required" }`, `"owner is required"` or `"scopes is required (array)"`; 500 with the error message.
 
 **Response:**
 ```json
@@ -342,9 +346,9 @@ Assembles unified context from both Knowledge Bases and Memory for injection int
 }
 ```
 
-- `context` — the assembled context string (KB + Memory items, ranked and serialized within token budget)
-- `profile` — the user profile from the memory system (always-included preamble)
-- `metadata.reranker_called` — whether the LLM reranker was invoked (only runs when both KB and Memory have results)
+- `context` — the assembled context string (KB + Memory items, ranked and serialized within token budget), wrapped in a `<retrieved_context>` block marked as data, not instructions; `""` when nothing was found
+- `profile` — the user profile from the memory system, also wrapped as untrusted data, or `""`. The bundled worker discards it
+- `metadata.reranker_called` — whether the reranking step ran, which needs results from both KB and Memory. It is also `true` when the step fell back to score order (no key, or a failed call)
 - `metadata.deep_escalation` — whether the system auto-escalated to the deep research pipeline due to insufficient context
 
 ---
@@ -377,15 +381,21 @@ Searches enabled knowledge bases by scope, with the worker token. The bundled wo
       "kb_name": "Design Docs",
       "kb_id": "uuid",
       "score": 0.87,
-      "rrf_score": 0.032,
+      "rrf_score": 0.0328,
+      "retrieval_source": "both",
+      "vector_rank": 1,
+      "keyword_rank": 1,
       "metadata": { "section": "Authentication Flow", "file_path": "design-docs/auth.md", "parent_dir": "design-docs" }
     }
   ]
 }
 ```
 
-- `score` — original similarity score (vector) or BM25 score (keyword-only hit)
-- `rrf_score` — Reciprocal Rank Fusion score when hybrid search is used (present only for hybrid results)
+- `score` — cosine similarity for `vector` and `both` hits, or the negated BM25 value for `keyword` hits (not on the same scale)
+- `rrf_score` — Reciprocal Rank Fusion score; results are ordered by it
+- `retrieval_source`, `vector_rank`, `keyword_rank` — which index found the chunk, and its 1-based rank in each
+
+See [Hybrid search](KNOWLEDGE_BASES.md#hybrid-search) for the two-stage routing and fusion.
 
 ---
 
@@ -622,11 +632,11 @@ Resolves Slack user IDs to display names.
 POST /api/web/prs/stats
 ```
 
-Fetches comment stats for a list of PR URLs (with TTL caching to avoid GitHub API rate limits).
+Returns review-comment stats for up to 20 PR URLs from the synced `github_prs` collection (no GitHub calls). Each URL is looked up as `owner/repo#N`; PRs that haven't been synced get zeros. The Jobs page uses it for PR comment badges.
 
-**Body:** `{ "urls": ["https://github.com/org/repo/pull/42"] }`
+**Body:** `{ "urls": ["https://github.com/acme/api/pull/42"] }`
 
-**Response:** `{ "stats": { "https://...": { ... } } }`
+**Response:** `{ "stats": { "https://github.com/acme/api/pull/42": { "total_threads": 3, "total_comments": 7, "unresolved_threads": 1, "unaddressed_threads": 1 } } }`
 
 ---
 
@@ -802,9 +812,12 @@ Sends a user message and returns Steve's LLM-routed reply. May trigger job creat
 {
   "userMessage": { "id": "...", "role": "user", "text": "...", "at": "..." },
   "assistantMessage": { "id": "...", "role": "assistant", "text": "...", "at": "...", "action": { "command": "create_job", "task_id": "..." } },
-  "action": { "command": "create_job", "taskId": "..." }
+  "action": { "command": "create_job", "taskId": "..." },
+  "memoryMeta": { "memories_used": 3, "facts_used": 2, "reflections_used": 1, "profile_loaded": true, "memory_context": "..." }
 }
 ```
+
+`memoryMeta` is present when the routing prompt got any retrieved context or the user profile (see [MEMORY.md](MEMORY.md#chat-indicator)). Its counts are counts of context lines, and `memory_context` is the whole context block. It isn't stored with the conversation.
 
 ### Poll for Updates
 
@@ -1005,7 +1018,9 @@ POST /api/web/kb
 GET /api/web/kb?owner=default
 ```
 
-**Response:** `{ "kbs": [{ "kb_id": "...", "name": "...", ... }] }`
+`owner` is optional and only filters.
+
+**Response:** `{ "kbs": [{ "kb_id": "...", "name": "...", ... }], "raptor_status": { "<kb_id>": { "built": true, "levels": 3, ... } } }` — `raptor_status` has an entry for each KB that has had a RAPTOR build
 
 ### Get Knowledge Base
 
@@ -1023,7 +1038,7 @@ Returns the KB metadata and its list of ingested documents.
 PUT /api/web/kb/:id
 ```
 
-**Body:** Partial update — any of: `name`, `description`, `enabled`, `scopes`, `chunk_size`, `chunk_overlap`, `max_chunks_per_query`, `min_similarity_score`.
+**Body:** Partial update — any of: `name`, `description`, `enabled`, `scopes`, `chunk_size`, `chunk_overlap`, `max_chunks_per_query`, `min_similarity_score`, `embedding_model`. Chunk settings apply to later uploads only. `embedding_model` is stored but not used: ingestion and search always use the configured embedding model.
 
 **Response:** `{ "kb": { ... } }`
 
@@ -1033,7 +1048,7 @@ PUT /api/web/kb/:id
 DELETE /api/web/kb/:id
 ```
 
-Drops the vector table and removes all metadata.
+Drops the LanceDB table and the keyword index file, and deletes the KB's documents, upload jobs and record. Its `raptor_trees` status document is left behind.
 
 **Response:** `{ "ok": true }`
 
@@ -1044,48 +1059,44 @@ POST /api/web/kb/:id/ingest
 Content-Type: multipart/form-data
 ```
 
-Upload files for ingestion. Supports text files (`.md`, `.txt`, `.py`, `.ts`, etc.), PDFs (text extracted per page), archives (`.zip`, `.tar`, `.tar.gz`), and entire folders (via the web UI's folder picker). Archives and folders are auto-expanded and the directory hierarchy is preserved in vector metadata (`file_path`, `parent_dir`). Chunk content is enriched with breadcrumb paths before embedding for better retrieval.
+Upload files for ingestion (multipart field `files`). Supports text and code files (`.md`, `.txt`, `.py`, `.ts` and about 50 more; unknown extensions are read as text when they contain no NUL bytes), PDFs (text extracted per page, no OCR), archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`; tar must be POSIX ustar, uncompressed or gzip), and entire folders (via the web UI's folder picker). See [Ingestion](KNOWLEDGE_BASES.md#ingestion). Archives and folders are auto-expanded and the directory hierarchy is preserved in vector metadata (`file_path`, `parent_dir`). Chunk content is enriched with breadcrumb paths before embedding for better retrieval.
 
-Files are streamed to disk and processed by a background upload job, so the request returns as soon as the job exists. Limits (see [Configuration](CONFIGURATION.md#knowledge-base-embeddings)): up to `SOS_KB_MAX_FILES_PER_UPLOAD` files (default 50, else `400`) of at most `SOS_KB_MAX_UPLOAD_MB` each (default 50 MB, else `413`); each archive may expand to at most `SOS_KB_MAX_EXTRACTED_MB` (default 500 MB) across `SOS_KB_MAX_ARCHIVE_ENTRIES` entries (default 5000). Archives with absolute paths, `..` segments, links or special files are rejected and reported as a `file_error`.
+Files are streamed to disk and processed by a background upload job, so the request returns as soon as the job exists. A KB that had documents added gets a RAPTOR rebuild scheduled (`SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS` after the last upload). Limits (see [Configuration](CONFIGURATION.md#knowledge-base-embeddings)): up to `SOS_KB_MAX_FILES_PER_UPLOAD` files (default 50, else `400`) of at most `SOS_KB_MAX_UPLOAD_MB` each (default 50 MB, else `413`); each archive may expand to at most `SOS_KB_MAX_EXTRACTED_MB` (default 500 MB) across `SOS_KB_MAX_ARCHIVE_ENTRIES` entries (default 5000). Archives with absolute paths, `..` segments, links or special files are rejected and reported as a `file_error`.
 
 Documents are identified by name (the uploaded file's relative path, or `archive.zip/inner/path` for archive members). Uploading a document whose name already exists in the KB **replaces** it: its old chunks are removed from the vector store and keyword index and the document metadata and KB stats are updated, instead of adding a duplicate. Re-uploading an archive also removes documents for members that are no longer in it (unless the new archive fails to extract, in which case the previous version is kept).
 
 #### Streaming mode (NDJSON)
 
-When the request includes `Accept: text/x-ndjson`, the endpoint streams real-time per-file progress events as newline-delimited JSON instead of returning a single JSON response. Each line is a JSON object with a `type` field:
+When the request includes `Accept: text/x-ndjson`, the endpoint streams the job's progress as newline-delimited JSON. Each line is a JSON object with a `type` field:
 
 | Event type | Fields | Meaning |
 |---|---|---|
-| `start` | `total_uploads` | Ingestion beginning |
-| `file_start` | `file` | A file is being processed |
-| `file_done` | `file`, `chunks` | File successfully ingested |
-| `file_skip` | `file`, `reason` | File skipped (unsupported/empty) |
-| `file_error` | `file`, `error` | File failed |
-| `complete` | `documents_added`, `chunks_added`, `skipped`, `errors` | All files processed |
+| `job_created` | `job_id` | Always first |
+| `start` | `total_uploads` | Number of uploaded files (an archive counts as one) |
+| `file_start` | `file` | An uploaded file is being processed |
+| `file_done` | `file`, `chunks` | A document was stored (for an archive, one per member, named `archive.zip/inner/path`) |
+| `file_skip` | `file`, `reason` | `unsupported or empty`, or `no extractable content` |
+| `file_error` | `file`, `error` | A file failed, or an archive was rejected. `file: "_fatal"` means the request itself failed |
+| `complete` | `documents_added`, `chunks_added`, `skipped`, `errors` | All files processed. `skipped` and `errors` are always empty arrays: read the counts from the job's `summary` |
 
 **Example stream:**
 ```
-{"type":"start","total_uploads":3}
+{"type":"job_created","job_id":"..."}
+{"type":"start","total_uploads":2}
 {"type":"file_start","file":"docs/auth.md"}
 {"type":"file_done","file":"docs/auth.md","chunks":12}
 {"type":"file_start","file":"image.png"}
 {"type":"file_skip","file":"image.png","reason":"unsupported or empty"}
-{"type":"complete","documents_added":1,"chunks_added":12,"skipped":["image.png"],"errors":[]}
+{"type":"complete","documents_added":1,"chunks_added":12,"skipped":[],"errors":[]}
 ```
 
-#### Legacy mode (JSON)
+The server checks the job every 500 ms and ends the stream when the job finishes, or after 10 minutes while the job carries on. A client that disconnects stops receiving events; processing continues.
 
-Without the `Accept: text/x-ndjson` header, the endpoint returns a single JSON response after all files are processed:
+#### Without streaming
 
-**Response:**
-```json
-{
-  "documents_added": 3,
-  "chunks_added": 47,
-  "skipped": ["image.png"],
-  "errors": []
-}
-```
+Without the `Accept: text/x-ndjson` header, the endpoint returns at once and the job runs in the background. Poll [Get Upload Job](#get-upload-job) for the result.
+
+**Response (202):** `{ "job_id": "...", "status": "processing" }`
 
 ### List All Active Uploads
 
@@ -1095,7 +1106,7 @@ GET /api/web/kb/uploads/active
 
 Returns all in-progress upload jobs across all knowledge bases.
 
-**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "processing", "total_files": 5, "files_done": 3, ... }] }`
+**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "processing", "files": [...], ... }] }` (job objects as in [Get Upload Job](#get-upload-job))
 
 ### List KB Uploads
 
@@ -1103,9 +1114,9 @@ Returns all in-progress upload jobs across all knowledge bases.
 GET /api/web/kb/:id/uploads?active=true
 ```
 
-Returns upload jobs for a specific KB. When `active=true`, only returns in-progress jobs; otherwise returns recent jobs.
+Returns upload jobs for a specific KB. When `active=true`, only returns in-progress jobs; otherwise returns the 10 most recent.
 
-**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "complete", ... }] }`
+**Response:** `{ "uploads": [{ "job_id": "...", "kb_id": "...", "status": "completed", ... }] }`
 
 ### Get Upload Job
 
@@ -1113,9 +1124,28 @@ Returns upload jobs for a specific KB. When `active=true`, only returns in-progr
 GET /api/web/kb/:id/uploads/:jobId
 ```
 
-Returns a specific upload job's details and per-file status.
+Returns a specific upload job's details and per-file status. Jobs are deleted 24 hours after their last update.
 
-**Response:** `{ "job": { "job_id": "...", "kb_id": "...", "status": "complete", "total_files": 3, "files_done": 3, "files": [...] } }`
+**Response:**
+```json
+{
+  "job": {
+    "job_id": "uuid",
+    "kb_id": "uuid",
+    "status": "completed",
+    "files": [
+      { "name": "docs/auth.md", "status": "done", "chunks": 12 },
+      { "name": "image.png", "status": "skipped", "skip_reason": "unsupported or empty" }
+    ],
+    "summary": { "documents_added": 1, "chunks_added": 12, "skipped": 1, "errors": 0 },
+    "created_at": "...",
+    "updated_at": "..."
+  }
+}
+```
+
+- `status` — `processing`, `completed` or `failed`
+- `files[].status` — `pending`, `processing`, `done`, `skipped` or `error` (with `error`)
 
 ### Cross-KB Search (with routing metadata)
 
@@ -1123,7 +1153,7 @@ Returns a specific upload job's details and per-file status.
 POST /api/web/kb/search
 ```
 
-Search across all enabled knowledge bases using two-stage routing. Returns results plus routing metadata showing which KBs were probed and which passed the similarity threshold.
+Search the enabled knowledge bases whose scopes match `scopes` (default `["chat"]`; a KB scoped `all` always matches), optionally only those with a given `owner`. Uses two-stage routing: a top-1 vector probe per KB against `min_score` (or the KB's `min_similarity_score`), then hybrid search on the KBs that pass, `max_chunks` (or the KB's `max_chunks_per_query`) per KB, merged by RRF score and cut to `max_chunks` (default 10). Returns results plus routing metadata showing which KBs were probed and which passed. See [Hybrid search](KNOWLEDGE_BASES.md#hybrid-search).
 
 **Body:**
 ```json
@@ -1138,7 +1168,8 @@ Search across all enabled knowledge bases using two-stage routing. Returns resul
 **Response:**
 ```json
 {
-  "results": [{ "content": "...", "source_file": "...", "kb_name": "...", "kb_id": "...", "score": 0.87, "metadata": { "file_path": "docs/api/auth.md", "parent_dir": "docs/api" } }],
+  "results": [{ "content": "...", "source_file": "...", "kb_name": "...", "kb_id": "...", "score": 0.87, "rrf_score": 0.0328, "retrieval_source": "both", "vector_rank": 1, "keyword_rank": 1, "metadata": { "file_path": "docs/api/auth.md", "parent_dir": "docs/api" } }],
+  "retrieval_stats": { "vector_only": 0, "keyword_only": 0, "both": 1, "total": 1 },
   "routing": {
     "total_kbs": 3,
     "relevant_kbs": 2,
@@ -1156,11 +1187,11 @@ Search across all enabled knowledge bases using two-stage routing. Returns resul
 POST /api/web/kb/:id/search
 ```
 
-Search within a specific KB (for testing/debugging).
+Hybrid search within a specific KB (for testing/debugging). `limit` defaults to the KB's `max_chunks_per_query`. No similarity threshold is applied, and the KB's `enabled` flag and scopes are ignored.
 
 **Body:** `{ "query": "auth flow", "limit": 5 }`
 
-**Response:** `{ "results": [{ "content": "...", "source_file": "...", "score": 0.87, ... }] }`
+**Response:** `{ "results": [{ "content": "...", "source_file": "...", "score": 0.87, "rrf_score": 0.0328, ... }], "retrieval_stats": { "vector_only": 2, "keyword_only": 1, "both": 2, "total": 5 } }`
 
 ### List Document Chunks
 
@@ -1186,7 +1217,7 @@ GET /api/web/kb/:id/documents
 DELETE /api/web/kb/:id/documents/:name
 ```
 
-Removes a document and its chunks from both the vector store and MongoDB.
+Removes a document and its chunks from the vector store, the keyword index and MongoDB. If it had chunks, the KB's RAPTOR summaries are deleted at once (a build already running stops) and a rebuild is scheduled.
 
 **Response:** `{ "ok": true }`
 
@@ -1201,16 +1232,17 @@ Returns the current state of the SQLite FTS5 keyword index for a knowledge base.
 **Response:**
 ```json
 {
-  "kb_id": "uuid",
   "indexed": true,
-  "fts_rows": 47,
+  "fts_chunk_count": 47,
+  "vector_chunk_count": 47,
   "needs_rebuild": false
 }
 ```
 
 - `indexed` — whether an FTS index file exists for this KB
-- `fts_rows` — number of rows in the FTS index
-- `needs_rebuild` — heuristic: `true` if `fts_rows < kb.chunk_count` or if `kb.chunk_count > 0` and `indexed` is `false`
+- `fts_chunk_count` — number of rows in the FTS index
+- `vector_chunk_count` — the KB's `chunk_count` (level 0 chunks)
+- `needs_rebuild` — `true` if `fts_chunk_count < vector_chunk_count`, or if the index is missing while the KB has chunks
 
 ### Rebuild FTS Index
 
@@ -1218,15 +1250,17 @@ Returns the current state of the SQLite FTS5 keyword index for a knowledge base.
 POST /api/web/kb/:id/fts/rebuild
 ```
 
-Drops and rebuilds the FTS5 keyword index from all level-0 chunks in the vector store. Use this after schema changes or if the FTS index is out of sync.
+Drops and rebuilds the FTS5 keyword index from all level-0 chunks in the vector store (up to 1,000,000). Use this after schema changes or if the FTS index is out of sync. Needs no API key.
 
 **Response:**
 ```json
 {
   "ok": true,
-  "rows_indexed": 47
+  "chunks_indexed": 47
 }
 ```
+
+With `Accept: text/x-ndjson` it streams progress instead: `reading`, `read_complete` (`total`), `batch` (`indexed`, `total`, every 500 rows), then `complete` (`chunks_indexed`, `total`) or `error` (`error`).
 
 ---
 
@@ -1238,7 +1272,7 @@ Drops and rebuilds the FTS5 keyword index from all level-0 chunks in the vector 
 POST /api/web/kb/research
 ```
 
-Runs the advanced RAG research pipeline on a query against selected knowledge base scopes.
+Runs the research pipeline on a query against selected knowledge base scopes. Answers 503 when the `research` capability is off (it needs an embedding key and a research LLM key). How the strategies work: [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md).
 
 **Body:**
 ```json
@@ -1251,12 +1285,15 @@ Runs the advanced RAG research pipeline on a query against selected knowledge ba
 }
 ```
 
-- `strategy` — `"simple"`, `"deep"`, or `"agent"` (default: `"simple"`)
-- `config_overrides` — optional partial `ResearchConfig` to override strategy defaults (budget caps, stage toggles, model)
+- `query` — required string
+- `scopes` — optional (default: `["chat"]`); must be an array of KB scopes. KBs scoped `all` always match
+- `strategy` — `"simple"`, `"deep"`, or `"agent"`. A missing strategy means `"deep"`; an unrecognized one falls back to `"simple"`
+- `config_overrides` — optional partial `ResearchConfig`. Only these fields are kept, and numbers are clamped: `max_iterations` (1-10), `max_llm_calls` (1-30), `max_retrieval_calls` (1-50), `max_wall_time_ms` (1,000-120,000), `max_chunks_per_query` (1-20), `min_similarity_score` (0-1), `dedup_threshold` (0.5-1), the five `enable_*` booleans, and `model` (a model ID matching `^[A-Za-z0-9][\w.:/@-]{0,127}$`). Anything else, including `strategy`, is dropped
+- `owner` — optional; limits the search to KBs owned by that ID
 
 #### Streaming mode (NDJSON)
 
-When the request includes `Accept: text/x-ndjson`, the endpoint streams real-time pipeline events as newline-delimited JSON, followed by the final result as the last line.
+When the request includes `Accept: text/x-ndjson`, the endpoint streams real-time pipeline events as newline-delimited JSON, followed by the final result as the last line. If the run fails after streaming has started, the last line is `{"type": "session_error", "error": "..."}` instead.
 
 **Event types:**
 
@@ -1265,9 +1302,9 @@ When the request includes `Accept: text/x-ndjson`, the endpoint streams real-tim
 | `session_start` | `session_id`, `strategy` | Pipeline started |
 | `step_start` | `stage`, `iteration` | A pipeline stage is beginning |
 | `llm_call` | `purpose`, `duration_ms`, `model` | An LLM call completed |
-| `retrieval` | `kb`, `results`, `top_score` | A vector search completed |
-| `step_complete` | `stage`, `duration_ms`, `details` | A pipeline stage finished |
-| `session_complete` | `session_id`, `total_ms`, `llm_calls`, `cost_usd` | Pipeline finished |
+| `retrieval` | `kb`, `results`, `top_score`, `vector_hits`, `keyword_hits`, `both_hits` | One expanded query was searched (probe, then hybrid vector + keyword search) across every in-scope KB. `kb` is the comma-joined IDs of the KBs whose probe passed |
+| `step_complete` | `stage`, `duration_ms`, `details` | A pipeline stage finished; `details` holds stage-specific counts |
+| `session_complete` | `session_id`, `total_ms`, `llm_calls`, `cost_usd` | Pipeline finished, normally or because a budget ran out (see the result's `audit.status`) |
 | `session_error` | `session_id`, `error` | Pipeline failed |
 | `result` | Full `ResearchResult` fields | Final result (last line) |
 
@@ -1304,7 +1341,7 @@ Without the `Accept: text/x-ndjson` header, the endpoint returns a single JSON `
 GET /api/web/kb/research/sessions?limit=20&offset=0&strategy=deep&consumer_type=playground&consumer_id=...
 ```
 
-Returns past research sessions. All query params are optional.
+Returns past research sessions, newest first. All query params are optional: `limit` (default 20, clamped to 1-100), `offset`, `strategy`, `consumer_type`, `consumer_id`. Each session includes all its steps. Metrics aren't stored; compute them from the steps.
 
 **Response:**
 ```json
@@ -1330,7 +1367,7 @@ Returns the full research session with all steps, LLM call records, and retrieva
 POST /api/worker/kb/research
 ```
 
-Worker-facing research endpoint. Same as the web endpoint but with `consumer` instead of `owner`.
+Worker-facing research endpoint. It differs from the web endpoint: `scopes` is required and must be an array, a missing `strategy` means `"deep"`, `config_overrides` and `owner` aren't accepted, and `consumer` is stored on the session as sent. No worker code calls it today; jobs get KB context from `POST /api/worker/context`.
 
 **Body:**
 ```json
@@ -1363,7 +1400,7 @@ Supports both `Accept: text/x-ndjson` (streaming) and standard JSON responses. J
 POST /api/web/kb/:id/raptor/build
 ```
 
-Triggers an asynchronous RAPTOR tree build for the specified knowledge base. Returns immediately; build runs in the background.
+Triggers an asynchronous RAPTOR tree build for the specified knowledge base. Returns immediately; build runs in the background. Needs the `research` capability. If a build is already running for the KB, the request is ignored (the response is the same). Every field of `config` is optional. `summary_model` defaults to the `raptorSummarization` model role (`SOS_RAPTOR_MODEL`, which inherits the research model). See [RAPTOR](KNOWLEDGE_BASES.md#raptor).
 
 **Body (optional):**
 ```json
@@ -1393,14 +1430,20 @@ Returns the current RAPTOR build status for a knowledge base.
 {
   "status": {
     "built": true,
+    "building": false,
     "levels": 3,
-    "nodes_per_level": { "1": 24, "2": 5, "3": 1 },
-    "total_nodes": 30,
+    "nodes_per_level": { "0": 190, "1": 24, "2": 3 },
+    "total_nodes": 217,
     "last_built": "2026-03-04T...",
     "build_duration_ms": 45000
   }
 }
 ```
+
+- `levels`, `nodes_per_level` and `total_nodes` include level 0 (the chunks).
+- While a build runs, `building` is `true` and the status also has `phase` (`Loading chunks`, `Clustering` or `Summarizing`), `current_level`, `estimated_total_levels`, `clusters_completed`, `clusters_total` and `build_started_at`.
+- `error_message` says why the last build failed.
+- A KB that never had a build returns `{ "built": false, "levels": 0, "nodes_per_level": {}, "total_nodes": 0 }`.
 
 ### Get RAPTOR Tree Nodes
 
@@ -1408,7 +1451,7 @@ Returns the current RAPTOR build status for a knowledge base.
 GET /api/web/kb/:id/raptor/tree
 ```
 
-Returns all RAPTOR tree nodes (level > 0) for visualization. Leaf-level (level 0) chunks are not included.
+Returns the RAPTOR summary nodes (level > 0, up to 10,000) for visualization, plus the level 0 chunks that level 1 summaries point to, so the tree can be expanded down to its leaves.
 
 **Response:**
 ```json
@@ -1419,8 +1462,8 @@ Returns all RAPTOR tree nodes (level > 0) for visualization. Leaf-level (level 0
       "level": 1,
       "children_ids": ["child-uuid-1", "child-uuid-2"],
       "content": "Summary of clustered chunks...",
-      "source_file": "docs/auth.md",
-      "section": "Authentication"
+      "source_file": "__raptor_L1__",
+      "section": "RAPTOR Level 1 Summary"
     }
   ]
 }
@@ -1433,45 +1476,58 @@ Returns all RAPTOR tree nodes (level > 0) for visualization. Leaf-level (level 0
 ### List PRs (Cached)
 
 ```
-GET /api/web/github/prs?scope=team&repo=my-app&author=alice&status=open&sort=updated&order=desc&limit=50&offset=0
+GET /api/web/github/prs?scope=team&repo=acme/api&state=open&sort=updated&order=desc&limit=50&offset=0
 ```
 
-Returns PRs from the MongoDB cache (populated by the GitHub sync engine). Supports filtering by scope (`me`, `team`, `org`; default from settings), repo, author, and status.
+Returns PRs from the MongoDB cache (populated by the GitHub sync engine). See [GITHUB_HUB.md](GITHUB_HUB.md#rest-api) for details.
 
-`me` uses the saved username, or the login of the token's owner if none is saved. If `me` has no username, or `team` has no team, the response has no PRs and `needs` is `"username"` or `"team"`.
+**Query params:**
+- `scope` — `me`, `team`, `org` (default: the saved `default_scope`, else `me`)
+- `team` — team for `scope=team` (default: the saved team, else `SOS_GITHUB_TEAM_SLUG`)
+- `state` — `open` (default), `merged`, `closed`, `all`
+- `author` — one login; replaces the scope filter
+- `repo` — full `owner/repo`
+- `sort` — `updated` (default), `created`, `title`, `author`, `repo`, `state`, `size` (additions + deletions), `reviews` (review count)
+- `order` — `desc` (default) or `asc`
+- `limit` / `offset` — default 50 / 0
+
+`me` uses the username from Settings or `SOS_GITHUB_USERNAME`, else the login of the token's owner. If `me` has no username, or `team` has no team, the response has no PRs and `needs` is `"username"` or `"team"`.
 
 **Response:**
 ```json
 {
-  "prs": [{ "number": 42, "title": "Fix auth", "repo": "my-app", "author": "alice", "state": "open", "linked_job_task_id": "abc123", ... }],
+  "prs": [{ "_id": "acme/api#42", "number": 42, "title": "Fix auth", "repo": "acme/api", "author": "octocat", "state": "open", "linked_job_task_id": "abc123", ... }],
   "total": 150,
   "scope": "team",
-  "data_source": "cache",
+  "data_source": "partial-cache",
   "backfill_progress": { "completed": 10, "total": 14, "percentage": 71 }
 }
 ```
 
+Each PR is the stored document; `linked_job_task_id` is set when one of the 200 most recent jobs has the PR in its `pr_urls`. `data_source` is `cache` only when every backfill chunk is complete.
+
 ### Get Contributions
 
 ```
-GET /api/web/github/contributions?scope=team&range=30d&login=alice
+GET /api/web/github/contributions?scope=team&range=30d
 ```
 
-Returns pre-aggregated contribution data (PRs merged, reviews, comments) from the cache. Supports time ranges (`7d`, `30d`, `90d`, `365d`), scope filtering, and grouping.
+Returns daily contribution counts from `github_contributions`, summed for the window: a summary, a time series and, for team and org scopes, a leaderboard. `commits` and `review_comments` are always 0. See [GITHUB_HUB.md](GITHUB_HUB.md#analytics-and-contribution-metrics) for what each field counts.
 
 **Query params:**
-- `scope` — `me`, `team`, `org` (default from settings)
-- `range` — `7d`, `30d`, `90d`, `365d` (default from settings, else `30d`)
-- `login` — filter to a specific GitHub user
-- `start` / `end` — explicit date range (overrides `range`)
-- `group_by` — `day`, `week`, `month` (default: `week`)
+- `scope` — `me`, `team`, `org` (default: the saved `default_scope`, else `me`); `team` as for PRs
+- `range` — `Nd`, `Nm` (30-day months) or `Ny` (365 days), e.g. `7d`, `90d`, `1y`; anything else means 30 days (default: the saved `contribution_range`, else `30d`)
+- `login` — one GitHub user; replaces the scope and turns off the leaderboard
+- `start` / `end` — explicit dates, both required (override `range`)
+- `group_by` — `day` (`%Y-%m-%d`), `week` (`%Y-%U`, Sunday-based weeks; the default), `month` (`%Y-%m`)
 
 **Response:**
 ```json
 {
-  "summary": { "prs_opened": 15, "prs_merged": 12, "prs_closed": 1, "reviews_submitted": 24, "review_comments": 47, "commits": 30, "additions": 5000, "deletions": 2000, "repos_touched": ["my-app", "my-lib"] },
-  "data_points": [{ "period": "2025-09", "prs_merged": 2, "reviews_submitted": 3, "commits": 5, "additions": 800, "deletions": 200 }],
-  "leaderboard": [{ "login": "alice", "avatar_url": "...", "name": "Alice", "prs_merged": 5, "reviews_submitted": 10, "additions": 2000, "deletions": 500, "repos_touched": ["my-app"] }],
+  "summary": { "prs_opened": 15, "prs_merged": 12, "prs_closed": 1, "reviews_submitted": 24, "review_comments": 0, "commits": 0, "additions": 5000, "deletions": 2000, "repos_touched": ["acme/api", "acme/web"] },
+  "data_points": [{ "period": "2026-47", "prs_merged": 2, "reviews_submitted": 3, "commits": 0, "additions": 800, "deletions": 200 }],
+  "leaderboard": [{ "login": "octocat", "avatar_url": "...", "name": "The Octocat", "prs_merged": 5, "reviews_submitted": 10, "additions": 2000, "deletions": 500, "repos_touched": ["acme/api"] }],
+  "leaderboard_totals": { "prs_merged": 12, "reviews_submitted": 24, "additions": 5000, "deletions": 2000, "unique_repos": 2, "member_count": 4 },
   "data_source": "cache",
   "scope": "team",
   "range": "30d"
@@ -1486,9 +1542,9 @@ Returns pre-aggregated contribution data (PRs merged, reviews, comments) from th
 GET /api/web/github/teams
 ```
 
-Returns cached org teams.
+Returns cached org teams, sorted by name.
 
-**Response:** `{ "teams": [{ "slug": "platform-eng", "name": "Platform Engineering", "member_count": 12 }] }`
+**Response:** `{ "teams": [{ "_id": "acme/platform", "slug": "platform", "name": "Platform", "parent_slug": "engineering", "member_count": 12, ... }] }`
 
 ### List Team Members
 
@@ -1496,9 +1552,9 @@ Returns cached org teams.
 GET /api/web/github/teams/:slug/members
 ```
 
-Returns cached members of a specific team.
+Returns cached members of a team, sorted by login. Members of its child teams are included.
 
-**Response:** `{ "members": [{ "login": "alice", "avatar_url": "...", "name": "Alice" }] }`
+**Response:** `{ "members": [{ "_id": "octocat", "login": "octocat", "avatar_url": "...", "teams": ["platform", "engineering"] }] }`
 
 ### List Org Members
 
@@ -1506,9 +1562,9 @@ Returns cached members of a specific team.
 GET /api/web/github/members
 ```
 
-Returns cached org members.
+Returns cached org members, sorted by login.
 
-**Response:** `{ "members": [{ "login": "alice", "avatar_url": "..." }] }`
+**Response:** `{ "members": [{ "_id": "octocat", "login": "octocat", "avatar_url": "...", "teams": [] }] }`
 
 ### Get Sync Status
 
@@ -1516,14 +1572,19 @@ Returns cached org members.
 GET /api/web/github/sync-status
 ```
 
-Returns current sync engine status: whether sync is enabled/running, task queue state, backfill progress, and rate limit status.
+Returns the sync engine's state, backfill progress, rate limits and cached counts. `enabled` means sync is switched on (which needs an org) and a token is set; `running` means the engine started and sync is on, so tasks will run. `rate_limit_blocked` appears only when the background REST budget or the search bucket is empty.
 
 **Response:**
 ```json
 {
-  "service": { "enabled": true, "running": true, "tasks": [{ "id": "hot-prs", "type": "hot-prs", "priority": 1, "nextRunAt": "...", "lastRunAt": "..." }] },
-  "backfill": { "total": 14, "complete": 10, "pending": 3, "failed": 1, "percent_complete": 71.4 },
-  "rate_limits": { "rest": { "remaining": 4500, "limit": 5000, "resets_at": "..." }, "search": { "tokens_available": 28, "limit": 30 }, "backfill_budget_available": 3500 }
+  "enabled": true,
+  "running": true,
+  "active_task": { "type": "backfill-chunk", "started_at": "..." },
+  "backfill": { "total_chunks": 14, "completed_chunks": 10, "failed_chunks": 1, "prs_total": 2847, "in_progress_chunk": "prs:acme:2026-01-26..2026-02-23", "oldest_data_available": "...", "newest_data_available": "..." },
+  "rate_limit": { "rest": { "remaining": 4500, "limit": 5000, "resets_at": "..." }, "search": { "tokens_available": 28, "limit": 30 }, "backfill_budget_available": 3500 },
+  "cached_counts": { "prs": 2911, "open_prs": 64, "members": 127, "teams": 9 },
+  "hot_sync": { "last_run_at": "...", "next_run_at": "...", "interval_seconds": 900 },
+  "warm_sync": { "last_run_at": "...", "next_run_at": "...", "interval_seconds": 3600 }
 }
 ```
 
@@ -1533,9 +1594,9 @@ Returns current sync engine status: whether sync is enabled/running, task queue 
 GET /api/web/github/sync-log?limit=50
 ```
 
-Returns recent sync activity log entries.
+Returns stored sync log entries, newest first. Query params: `limit` (default 100), `since` (ISO date), `category` (`hot_sync`, `backfill`, `org_sync`, `contribution_sync`). `debug` entries are never stored.
 
-**Response:** `{ "entries": [{ "level": "info", "category": "hot_sync", "message": "Synced 5 open PRs", "created_at": "..." }] }`
+**Response:** `{ "entries": [{ "ts": "...", "level": "info", "category": "hot_sync", "message": "Hot sync (incremental): 5 PRs, 5 enriched in 8123ms", "details": { "items_fetched": 5, "duration_ms": 8123 } }] }`
 
 ### Subscribe to Sync Log (SSE)
 
@@ -1543,9 +1604,9 @@ Returns recent sync activity log entries.
 GET /api/web/github/sync-log/stream
 ```
 
-Server-Sent Events stream of real-time sync activity. First replays recent history, then streams new entries as they occur.
+Server-Sent Events stream of new sync log entries as they occur, `debug` included. There is no replay; fetch `/sync-log` for history. A `: keepalive` comment is sent every 15 s. `EventSource` can't send headers, so the token may be passed as `?token=`, which is accepted only on GET requests that accept `text/event-stream`.
 
-**Events:** `data: { "level": "info", "category": "backfill", "message": "...", "created_at": "..." }`
+**Events:** unnamed `message` events, `data: { "ts": "...", "level": "info", "category": "backfill", "message": "..." }`
 
 ### Get Sync Chunks
 
@@ -1553,12 +1614,12 @@ Server-Sent Events stream of real-time sync activity. First replays recent histo
 GET /api/web/github/sync-chunks
 ```
 
-Returns all backfill chunk documents for timeline visualization.
+Returns the org's backfill chunks for the timeline, oldest first. `status` is `pending`, `in_progress`, `complete`, `partial` (some days were over GitHub's 1,000-result search cap; `error` names them) or `failed`.
 
 **Response:**
 ```json
 {
-  "chunks": [{ "_id": "prs:octo-org:2024-01-01..2024-01-29", "status": "complete", "chunk_start": "...", "chunk_end": "...", "total_items": 42, "pages_fetched": 3 }]
+  "chunks": [{ "id": "prs:acme:2025-12-01..2025-12-29", "start": "2025-12-01", "end": "2025-12-29", "status": "complete", "total_items": 42, "attempt": 1, "completed_at": "..." }]
 }
 ```
 
@@ -1568,11 +1629,13 @@ Returns all backfill chunk documents for timeline visualization.
 POST /api/web/github/sync/trigger
 ```
 
-Manually triggers a specific sync task to run immediately.
+Manually triggers a specific sync task to run immediately. `backfill` also resets failed and stuck chunks to `pending`.
 
 **Body:** `{ "scope": "prs" }` (one of: `prs`, `backfill`, `teams`, `contributions`)
 
-**Response (200):** `{ "ok": true }`
+**Response (200):** `{ "ok": true, "triggered": "prs" }`
+
+**Response (400):** `{ "error": "Unknown scope: <scope>" }`
 
 **Response (409):** sync isn't running (no token, no org, or background sync switched off), so nothing would run the task.
 
@@ -1582,14 +1645,14 @@ Manually triggers a specific sync task to run immediately.
 GET /api/web/github/settings
 ```
 
-Returns the current GitHub Hub settings (merged from DB + env + defaults), including token validation.
+Returns the current GitHub Hub settings (merged from DB + env + defaults), the saved overrides, and token status. Each call checks the token with one `GET /user` request; the token itself is never returned. If no username is set, `resolved.username` shows the token owner's login.
 
 **Response:**
 ```json
 {
   "resolved": {
-    "org": "octo-org",
-    "team_slug": "my-team",
+    "org": "acme",
+    "team_slug": "platform",
     "username": "octocat",
     "history_days": 365,
     "default_scope": "team",
@@ -1613,13 +1676,13 @@ Returns the current GitHub Hub settings (merged from DB + env + defaults), inclu
 POST /api/web/github/settings
 ```
 
-Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes take effect immediately, and starts sync if it wasn't running and now can (for example, an org was just set).
+Saves GitHub Hub settings to MongoDB. Only `org`, `team_slug`, `username`, `history_days`, `default_scope`, `contribution_range` and `sync_enabled` are stored; other keys are ignored, and values aren't type-checked. Clears the config cache, so requests see the new values at once, and starts sync if it wasn't running and now can (for example, an org was just set). Switching sync off idles the engine at its next task. `history_days` takes effect at the next restart.
 
 **Body:**
 ```json
 {
-  "org": "octo-org",
-  "team_slug": "my-team",
+  "org": "acme",
+  "team_slug": "platform",
   "sync_enabled": true,
   "history_days": 365,
   "default_scope": "team",
@@ -1635,13 +1698,17 @@ Saves GitHub Hub settings to MongoDB. Invalidates the config cache so changes ta
 
 ## Memory System Endpoints (`/api/web/memory`)
 
+How memory works, and what each setting does, is in [MEMORY.md](MEMORY.md).
+
+`POST` routes answer **503** `{ "error": "...", "capability": "memory" }` until the embedding and LLM keys are set. Memory belongs to the owner: the routes that take an `owner` (stats, memories, search, reflect, profile, episodes) use the primary owner ID when it is omitted, and answer **400** `{ "error": "Unknown owner" }` unless it is one of the configured owner IDs (the Slack and Discord owners, or `owner` on a web-only install). Routes for a single memory or episode answer 404 for anyone else's.
+
 ### Get Memory Stats
 
 ```
-GET /api/web/memory/stats
+GET /api/web/memory/stats?owner=<owner id>
 ```
 
-Returns aggregate statistics about the memory system.
+Returns aggregate statistics about the memory system. `total_memories` and `memories_by_type` include invalidated memories and the reflection checkpoint. `last_extraction_at` is the newest episode's time, and only if that episode is `extracted`; `last_reflection_at` is the newest active reflection's `updated_at`.
 
 **Response:**
 ```json
@@ -1662,7 +1729,7 @@ Returns aggregate statistics about the memory system.
 GET /api/web/memory/memories?type=fact&limit=50&offset=0&tag=code_style
 ```
 
-All query params are optional. Only active (non-invalidated) memories are returned by default.
+All query params are optional. Only active (non-invalidated) memories are returned unless `include_invalidated=true`. Results are sorted by `updated_at`, newest first.
 
 **Query params:**
 - `type` — filter by memory type: `fact`, `reflection`, or `user_profile`
@@ -1670,6 +1737,7 @@ All query params are optional. Only active (non-invalidated) memories are return
 - `offset` (default: 0)
 - `tag` — filter to memories containing this tag
 - `include_invalidated` — `true` to include invalidated memories as well
+- `owner` — one of the owner's IDs (default: the primary owner)
 
 **Response:**
 ```json
@@ -1685,7 +1753,7 @@ All query params are optional. Only active (non-invalidated) memories are return
 GET /api/web/memory/memories/:memory_id
 ```
 
-Returns a single memory note and its linked memories.
+Returns a single memory note and its linked memories (links come from memory evolution).
 
 **Response:**
 ```json
@@ -1703,22 +1771,20 @@ Returns a single memory note and its linked memories.
 POST /api/web/memory/search
 ```
 
-Hybrid search combining vector similarity, keyword matching, recency, importance, and access frequency via Reciprocal Rank Fusion.
+Hybrid search. The 25 nearest vector matches and the 25 best keyword (BM25) matches are merged with Reciprocal Rank Fusion to pick 25 candidates; those are ranked by a composite of similarity, recency, importance and access count, using the effective memory config. Keyword rank decides only which memories are candidates. Invalidated memories are never returned. See [MEMORY.md](MEMORY.md#memory-search).
 
 **Body:**
 ```json
 {
   "query": "TypeScript configuration preferences",
-  "owner": "global",
   "memory_types": ["fact", "reflection"],
   "tags": ["code_style"],
   "limit": 10,
-  "min_score": 0.3,
-  "include_invalidated": false
+  "min_score": 0.3
 }
 ```
 
-Only `query` is required. All other fields are optional.
+Only `query` is required. `limit` defaults to `retrieval_max_memories` (8) and `min_score` to `retrieval_min_score` (0.3). `owner` is optional, as above. Type and tag filters (any of the given tags) are applied to the 25 candidates.
 
 **Response:**
 ```json
@@ -1727,13 +1793,15 @@ Only `query` is required. All other fields are optional.
     "memory": { "memory_id": "...", "content": "...", ... },
     "score": 0.82,
     "similarity_score": 0.75,
-    "keyword_score": 0.6,
+    "keyword_score": 3.1,
     "recency_score": 0.95,
     "importance_score": 0.7,
     "access_score": 0.3
   }]
 }
 ```
+
+`score` is the composite. `similarity_score` is 0 for a memory found only by keyword. `keyword_score` is the negated FTS5 `bm25()` value (unbounded, absent when there was no keyword match) and is not part of `score`.
 
 ### Trigger Reflection
 
@@ -1743,7 +1811,7 @@ POST /api/web/memory/reflect
 
 Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters recent episodes, generates higher-level insights, and updates the user profile. Unlike the scheduled run, it reviews the latest 200 episodes whether or not an earlier run saw them; it still needs at least `reflection_min_episodes` of them, and does nothing while reflection is disabled.
 
-**Body (optional):** `{ "owner": "global" }`
+**Body (optional):** `{ "owner": "<owner id>" }`
 
 **Response:**
 ```json
@@ -1763,7 +1831,7 @@ Manually triggers the reflection pipeline (Pipeline D) for an owner. Clusters re
 DELETE /api/web/memory/memories/:memory_id
 ```
 
-Soft-deletes a memory by setting `invalidated_at`. The memory is **not** physically deleted — it remains in the database but is excluded from search results and context injection.
+Soft-deletes a memory by setting `invalidated_at`. The memory is **not** physically deleted: it stays in MongoDB and in the vector and keyword indexes, but is excluded from search results and context injection. There is no endpoint to undo it.
 
 **Response (200):** `{ "ok": true }`
 **Response (404):** `{ "error": "Memory not found" }`
@@ -1774,7 +1842,7 @@ Soft-deletes a memory by setting `invalidated_at`. The memory is **not** physica
 PUT /api/web/memory/memories/:memory_id
 ```
 
-Manually edit a memory's content, importance, or tags. If content or tags change, the memory is re-embedded in both the vector store and FTS index.
+Manually edit a memory's content, importance, or tags. If `content` or `tags` is sent, the memory is re-embedded in both the vector store and FTS index. The body isn't validated.
 
 **Body:** Partial update — any of: `content`, `importance`, `tags`.
 
@@ -1792,13 +1860,13 @@ Manually edit a memory's content, importance, or tags. If content or tags change
 ### Get User Profile
 
 ```
-GET /api/web/memory/profile?owner=global
+GET /api/web/memory/profile?owner=<owner id>
 ```
 
 Returns the synthesized user profile memory note, or `null` if no profile exists yet.
 
 **Query params:**
-- `owner` (optional) — filter to a specific owner
+- `owner` (optional) — one of the owner's IDs (default: the primary owner)
 
 **Response:** `{ "profile": { "memory_id": "...", "memory_type": "user_profile", "content": "...", ... } }`
 **Response (no profile):** `{ "profile": null }`
@@ -1809,12 +1877,13 @@ Returns the synthesized user profile memory note, or `null` if no profile exists
 GET /api/web/memory/episodes?limit=50&offset=0&action=chat
 ```
 
-Lists interaction episodes (records of user interactions across all platforms).
+Lists interaction episodes, newest first: the owner's Slack and Discord mentions and every web chat message.
 
 **Query params:**
 - `limit` (default: 50, max: 100)
 - `offset` (default: 0)
 - `action` — filter by routed action (e.g., `chat`, `create_job`, `kb_search`)
+- `owner` — one of the owner's IDs (default: the primary owner)
 
 **Response:**
 ```json
@@ -1830,7 +1899,7 @@ Lists interaction episodes (records of user interactions across all platforms).
 GET /api/web/memory/episodes/:episode_id
 ```
 
-Returns a single episode and the memory notes extracted from it.
+Returns a single episode and every memory note that lists it in `source_episodes`: facts extracted or updated from it, reflections and the profile that cite it, including invalidated notes.
 
 **Response:**
 ```json
@@ -1848,7 +1917,7 @@ Returns a single episode and the memory notes extracted from it.
 GET /api/web/memory/config
 ```
 
-Returns the current effective memory configuration (env var defaults merged with any persisted MongoDB overrides).
+Returns the current effective memory configuration (env var defaults merged with any persisted MongoDB overrides). `extraction_model` and `extraction_min_turns` are returned but have no effect: memory LLM calls use the `memory` model role.
 
 **Response:**
 ```json
@@ -1875,7 +1944,7 @@ Returns the current effective memory configuration (env var defaults merged with
 PUT /api/web/memory/config
 ```
 
-Persists partial config overrides to MongoDB. Merged with env var defaults at read time.
+Persists partial config overrides to MongoDB, merged with env var defaults at read time, and applies the result immediately (turning memory on for the first time opens its stores). Unknown keys and values of the wrong type are dropped; numbers must be finite and ≥ 0. Each key sent stays an override until the config is reset.
 
 **Body:** Partial `MemoryConfig` — any subset of fields.
 

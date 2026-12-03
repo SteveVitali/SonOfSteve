@@ -61,13 +61,13 @@ The server is the **single source of truth** for job state. It:
 6. **Manages an in-memory worker registry** (register, deregister, status, stale detection)
 7. **Runs a WebSocket server** for real-time worker log streaming and command dispatch
 8. **Provides a chat/conversation API** backed by the same LLM routing as Slack
-9. **Manages knowledge bases** with vector-indexed document storage (hierarchical path metadata, breadcrumb-enriched embeddings), **hybrid search** (LanceDB vector similarity + SQLite FTS5 keyword search merged via Reciprocal Rank Fusion), streaming ingestion progress, context injection into LLM calls, an **advanced research pipeline** (multi-stage RAG with simple/deep/agent strategies, LLM-driven query analysis, CRAG-style grading by an LLM, iterative follow-up retrieval, and a ReAct agent with `keyword_search` tool), full **audit logging** of research sessions, **RAPTOR-style tree** preprocessing (recursive k-means clustering and summarization of KB chunks for hierarchical retrieval), and **KB-enriched image generation** (vector search + evaluator filtering + LLM prompt rewriting)
-10. **Runs the GitHub Hub sync engine** — background priority-queue loop that hot-syncs open PRs, backfills historical chunks, warm-syncs org/team membership, and rebuilds contribution aggregations. Uses Octokit with dual rate limiters (REST 5,000/hr + Search 30/min token bucket) and deterministic epoch-anchored 28-day chunks stored in MongoDB. See [design/GITHUB_HUB_DESIGN.md](design/GITHUB_HUB_DESIGN.md) for details.
-11. **Caches GitHub PR stats** (TTL-based) to avoid API rate limit exhaustion
+9. **Manages knowledge bases** with vector-indexed document storage (hierarchical path metadata, breadcrumb-enriched embeddings), **hybrid search** (LanceDB vector similarity + SQLite FTS5 keyword search merged via Reciprocal Rank Fusion), streaming ingestion progress, context injection into LLM calls, an **advanced research pipeline** (multi-stage RAG with simple/deep/agent strategies, LLM-driven query analysis, CRAG-style grading by an LLM, iterative follow-up retrieval, and a ReAct agent with `keyword_search` tool), full **audit logging** of research sessions, **RAPTOR-style tree** preprocessing (recursive k-means clustering and LLM summarization of KB chunks, with the summaries searched alongside the chunks), and **KB-enriched image generation** (hybrid search + evaluator filtering + LLM prompt rewriting). See [KNOWLEDGE_BASES.md](KNOWLEDGE_BASES.md)
+10. **Runs the GitHub Hub sync engine** — a background priority-queue loop that refreshes open and recently updated PRs (and their reviews and comment stats), backfills PR history in epoch-anchored 28-day chunks, syncs org teams and members, and rebuilds daily contribution counts, all into MongoDB. It uses Octokit with a REST budget (5,000/hr, 20% held back) and a Search token bucket (30/min). The Git tab, the GitHub API endpoints and the `github` chat action read only from MongoDB. See [GITHUB_HUB.md](GITHUB_HUB.md).
+11. **Serves PR comment stats** for job rows from the synced `github_prs` collection (`POST /api/web/prs/stats`), with no GitHub calls
 12. **Can spawn and kill worker processes** via `child_process` (detached process groups for reliable cleanup)
 13. **Serves the React SPA** as static files (production build)
-14. **Runs the persistent memory system** — an interaction-agnostic learning system that records episodes from all interaction paths (Slack, Discord, web chat), extracts facts via LLM (Mem0-style ADD/UPDATE/DELETE/NOOP curation), collects implicit feedback signals (gratitude, correction, rephrase, job outcomes), runs periodic reflection to consolidate episodes into higher-level insights and user profiles, and self-organizes memories via A-MEM-inspired link evolution. Retrieved memories are injected into the system prompt as `{MEMORY_CONTEXT}` and `{USER_CONTEXT}` alongside existing KB context, using hybrid search (LanceDB vector + SQLite FTS5 keyword + RRF) with composite scoring (similarity + recency + importance + access frequency). Five async pipelines (Episode Recording, Fact Extraction, Signal Collection, Reflection & Consolidation, Memory Evolution) run post-hoc so memory writing never blocks the interaction hot path. See [design/MEMORY_SYSTEM_DESIGN.md](design/MEMORY_SYSTEM_DESIGN.md) for the full design.
-15. **Unified context assembly** (`src/server/context/`) — searches both Knowledge Bases and Memory in parallel, normalizes results into a common `ContextItem` format, optionally cross-ranks via an LLM listwise reranker, assesses context sufficiency, and automatically escalates to deep research when context is insufficient. The assembled context is serialized within a shared token budget and injected into the system prompt via the `{CONTEXT}` placeholder (with fallback to legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` placeholders). A worker-facing HTTP endpoint (`POST /api/worker/context`) exposes the same assembly pipeline to workers. See [design/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md](design/UNIFIED_KNOWLEDGE_LAYER_DESIGN.md) for the full design.
+14. **Runs the long-term memory system** — records the owner's chat interactions as episodes (Slack and Discord mentions from the owner, and every web chat message), extracts facts with one LLM call per episode (Mem0-style ADD/UPDATE/DELETE/NOOP curation), collects implicit feedback signals (gratitude, correction, rephrase, job outcomes), runs periodic reflection to consolidate episodes into higher-level insights and a user profile, and links related memories A-MEM style. Retrieval is hybrid (LanceDB vector + SQLite FTS5 keyword, fused with RRF) and ranked by a composite score (similarity, recency, importance, access frequency). The profile fills `{USER_CONTEXT}`, and retrieved memories reach the prompt through the unified `{CONTEXT}` (or the legacy `{MEMORY_CONTEXT}`), wrapped as data. The pipelines run in the background, so writing memory never delays a reply. Memory needs an OpenAI-compatible key for embeddings and an LLM. See [MEMORY.md](MEMORY.md).
+15. **Unified context assembly** (`src/server/context/`) — searches both Knowledge Bases and Memory in parallel, normalizes results into a common `ContextItem` format, and, when both sources return results, cross-ranks them with an LLM listwise reranker that also judges whether they suffice. If they don't, it runs one `deep` research pass on the reranker's follow-up queries (unless `SOS_CONTEXT_DEEP_ENABLED=false`). The ranked items are packed into a shared token budget, wrapped as untrusted data, and injected into the routing prompt via `{CONTEXT}`, with the user profile in `{USER_CONTEXT}`; templates without `{CONTEXT}` get the legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` path. Trusted senders only. Workers call it through `POST /api/worker/context` for coding and plan jobs when `SOS_JOB_KB_CONTEXT=true`, without deep escalation. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md).
 
 The server **holds all Slack and Discord credentials**. Workers never touch Slack or Discord directly.
 
@@ -97,22 +97,22 @@ Nineteen collections:
 
 - **`jobs`** — Full job document including status, lease info, outputs, metrics, and an append-only events log.
 - **`conversations`** — Chat conversations from the web UI (messages, linked job IDs, titles).
-- **`knowledge_bases`** — Knowledge base metadata (name, scopes, embedding config, stats).
+- **`knowledge_bases`** — Knowledge base metadata (name, scopes, chunking and search settings, stats).
 - **`kb_documents`** — Per-document metadata for ingested files (name, size, chunk count).
 - **`kb_upload_jobs`** — Upload job tracking for async ingestion.
-- **`research_sessions`** — Research pipeline audit logs (query, strategy, config, steps with LLM/retrieval call records, metrics, consumer link).
+- **`research_sessions`** — Research pipeline audit logs (query, scopes, config including the strategy, status, steps with LLM/retrieval call records, consumer link). Metrics aren't stored; they're computed from the steps. See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md#audit-logging-and-sessions).
 - **`github_org_members`** — Cached GitHub org member profiles.
 - **`github_teams`** — Cached GitHub team metadata.
 - **`github_prs`** — Cached pull request documents with review and comment stats.
 - **`github_contributions`** — Pre-aggregated contribution metrics per user.
-- **`github_sync_chunks`** — Backfill chunk state tracking (status, pages fetched, resumability).
-- **`github_sync_state`** — Sync engine cursor/state tracking (e.g., last hot/warm sync timestamps).
-- **`github_sync_log`** — Timestamped sync activity log (displayed in UI via SSE stream).
+- **`github_sync_chunks`** — Backfill chunk state (status, attempts, PR count, error). A chunk interrupted mid-fetch starts over.
+- **`github_sync_state`** — Per-org hot-sync cursor and each sync task's last run time.
+- **`github_sync_log`** — Timestamped sync activity log, kept 7 days (TTL index) and streamed to the UI over SSE.
 - **`github_settings`** — UI-editable GitHub Hub configuration (org, team, sync toggles, etc.).
 - **`generated_images`** — Stored generated images (base64 data, metadata, 90-day TTL index).
 - **`raptor_trees`** — RAPTOR tree build status and metadata per knowledge base.
 - **`memories`** — Memory notes: facts extracted from interactions, reflections consolidated from episode clusters, and user profiles synthesized from accumulated knowledge. Each note has content, context, keywords, tags, temporal validity (`valid_from`/`invalidated_at`), bidirectional links to related memories, and scoring fields (`importance`, `confidence`, `access_count`).
-- **`interaction_episodes`** — Records of every user interaction across Slack, Discord, and web chat. Each episode captures the user message, routed action, response summary, downstream effects (task IDs), outcome signals (gratitude, correction, rephrase, job outcomes), and extraction processing state.
+- **`interaction_episodes`** — Records of the owner's chat interactions: Slack and Discord mentions from the owner, and every web chat message. Each episode captures the user message, routed action, response summary, downstream effects (task IDs), outcome signals (gratitude, correction, rephrase, job outcomes), and extraction processing state.
 - **`memory_config`** — Persisted memory system configuration overrides (from the web UI config editor), merged with environment-variable defaults at runtime.
 
 **Key indexes:**
@@ -122,7 +122,7 @@ Nineteen collections:
 - `{ status, lease_expires_at }` — compound (reclaim expired leases)
 - `kb_id` — unique (knowledge base lookup)
 - `{ kb_id, name }` — compound unique (document dedup within a KB)
-- `{ org, data_type, chunk_start }` — compound (GitHub sync chunk lookup)
+- `{ org, data_type, chunk_start }` — unique (GitHub sync chunk lookup; the other GitHub indexes are listed in [GITHUB_HUB.md](GITHUB_HUB.md#data-model))
 - `memory_id` — unique (memory note lookup)
 - `{ owner, memory_type, updated_at }` — compound (memory listing by owner/type, sorted by recency)
 - `{ owner, invalidated_at }` — compound (active/invalidated memory filtering)
@@ -140,9 +140,9 @@ A React + Vite SPA that calls `/api/web/*` endpoints. Authenticated via the same
 - **Chats** — conversational interface using the same LLM routing as Slack; can create jobs, check status, and chat
 - **Jobs** — list with filters (status, user, search), detail view with full event timeline and cost metrics, create/cancel/retry/delete, respond-to-PR-comments
 - **Workers** — live worker health dashboard with per-loop status, spawn new workers, shutdown, live log terminal with Claude output streaming via SSE
-- **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (cached PRs with filtering by scope, repo, author, status), **Contributions** (charts and leaderboards, team/member browser), **Sync** (backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (in-browser YAML editor for the repo registry), and **Settings** (org, team, history depth, sync intervals, token validation)
-- **Knowledge** — create/manage knowledge bases, upload documents or folders (with real-time per-file progress), test semantic search in the KBPlayground, configure scopes and chunking parameters, **RAPTOR tree** visualization (build/rebuild indices, interactive cluster hierarchy explorer)
-- **Research** — global research config controls (chat/Slack strategy, max context tokens persisted to routing-config.yaml), **Research Playground** (run queries with simple/deep/agent strategies, real-time NDJSON-streamed pipeline timeline, model selector), **Strategy Comparison** (all strategies side by side on one query), and **Research History** (paginated session browser with timeline drill-down)
+- **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (synced PRs with a Me / My Team / My Org scope, state filter, sorting and job triggers), **Contributions** (summary, weekly chart and leaderboard), **Sync** (engine state, backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (form editor for the worker repo registry), and **Settings** (token status, org, username, history depth, default scope and range, sync switch, team picker and roster)
+- **Knowledge** — create/manage knowledge bases, upload documents or folders (with real-time per-file progress), test hybrid search in the search playground, configure scopes and chunking parameters, **RAPTOR tree** visualization (build/rebuild indices, interactive cluster hierarchy explorer). See [KNOWLEDGE_BASES.md](KNOWLEDGE_BASES.md)
+- **Research** — global research config (chat strategy and token budget saved to routing-config.yaml; they apply only to system prompts that use the legacy `{KB_CONTEXT}` placeholder, not the default `{CONTEXT}`), **Research Playground** (run queries with simple/deep/agent strategies and an optional model, with live NDJSON progress and the pipeline timeline), **Strategy Comparison** (all strategies side by side on one query), and **Research History** (paginated session browser with timeline drill-down). See [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md)
 - **Memory** — browse and search persistent memories (facts, reflections, user profiles), view interaction episodes with extracted memories and feedback signals, manually edit or invalidate memories, trigger reflection, and edit memory system configuration
 - **Routing** — visual editor for the YAML-driven routing config: structured parameter editing, type-aware execution editors for all 14 execution types, reply template management, with a raw YAML fallback view
 - **Models** — view and override model assignments for all roles (routing, titleGeneration, research, raptorSummarization, embedding, imageGeneration, memory, context) with autocomplete from available models
@@ -224,7 +224,7 @@ This means there is **no single point of failure** for job execution — as long
 5. Worker (executing):
    a. Loads repo-registry.yaml, resolves repo by hint or keywords
    b. Ensures clone exists, acquires worktree slot from pool, checks out fresh branch
-   c. Optionally fetches Slack thread context via server API
+   c. Optionally fetches Slack thread context via server API, and knowledge context from `POST /api/worker/context` when `SOS_JOB_KB_CONTEXT=true`
    d. Writes attachments to .sonofsteve/attachments/ in worktree
    e. Writes prompt, runs Claude Code CLI
    f. Runs lint/tests per registry config
@@ -311,7 +311,7 @@ actions:
 custom_actions: {}  # user-defined actions (same schema as actions)
 ```
 
-The system prompt supports six placeholders: `{ACTIONS}` (replaced with the auto-generated action list), `{JOBS_CONTEXT}` (replaced with recent jobs for status awareness), `{CONTEXT}` (replaced with unified KB + Memory context from the context assembler — preferred), `{KB_CONTEXT}` (replaced with knowledge base context from semantic search — legacy), `{MEMORY_CONTEXT}` (replaced with relevant learned memories — legacy), and `{USER_CONTEXT}` (replaced with the synthesized user profile from the memory system). If `{CONTEXT}` is present, the unified context assembly layer is used; otherwise the legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` path is used as fallback.
+The system prompt supports six placeholders: `{ACTIONS}` (replaced with the auto-generated action list), `{JOBS_CONTEXT}` (replaced with recent jobs for status awareness), `{CONTEXT}` (replaced with unified KB + Memory context from the context assembler — used by the shipped template), `{KB_CONTEXT}` (replaced with knowledge base context from hybrid search or the research pipeline — legacy), `{MEMORY_CONTEXT}` (replaced with relevant learned memories — legacy), and `{USER_CONTEXT}` (replaced with the synthesized user profile from the memory system, wrapped as untrusted data). For trusted senders the context assembler always runs; its result fills `{CONTEXT}` if the template has it, and otherwise (or if assembly fails) the legacy `{KB_CONTEXT}` + `{MEMORY_CONTEXT}` path runs instead. For untrusted senders all four context placeholders are left empty. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md#prompt-placeholders).
 
 ### Execution Types
 
@@ -332,7 +332,7 @@ Each action has an `execution` block that determines what happens when the LLM p
 | `leave_channel` | Leave the current Slack channel |
 | `dispatch` | Route to sub-executions based on a parameter value (polymorphic dispatch) |
 | `generate_image` | Generate an image from a text prompt, optionally enriched with KB context |
-| `research` | Run the advanced research pipeline against knowledge bases (supports simple/deep/agent strategies) |
+| `research` | Run the research pipeline against knowledge bases (simple/deep/agent) and answer with an LLM-written reply citing its sources. Owner-only. Used by the `kb_search` action, which is off by default ([details](RESEARCH_PIPELINE.md#research-as-a-chat-action)) |
 
 ### Template Engine
 
@@ -365,7 +365,7 @@ QUEUED ──► PLANNING ──► PENDING_CONFIRMATION ──► QUEUED ──
 1. The LLM routes a complex task to `plan_job` instead of `create_job`
 2. A job is created with `needs_plan: true` and status `QUEUED`
 3. A worker claims it, detects `needs_plan`, and runs `runPlanJob()` instead of `runJob()`
-4. `runPlanJob()` resolves the repo, acquires a worktree, and runs Claude Code CLI in **read-only mode** (`--allowedTools` restricts to read operations only — no file modifications)
+4. `runPlanJob()` resolves the repo, acquires a worktree, fetches Slack thread context and (only when `SOS_JOB_KB_CONTEXT=true`) knowledge context, and runs Claude Code CLI in **read-only mode** (`--allowedTools` restricts to read operations only — no file modifications)
 5. Claude analyzes the codebase and produces a numbered implementation plan
 6. The worker submits the plan via `api.submitPlan()` → job moves to `PENDING_CONFIRMATION`
 7. The plan is posted to the Slack thread / web chat with a prompt to confirm
@@ -471,8 +471,8 @@ son-of-steve/
 │   │   │   └── index.ts               # Provider factory
 │   │   ├── github/                # GitHub queries via MongoDB cache (instant queries, inline recaps)
 │   │   │   ├── mongoQueries.ts    # MongoDB-backed GitHub queries (PRs, reviews, team activity)
-│   │   │   ├── mongoFormatting.ts # Slack formatting for query results + LLM prompt builders
-│   │   │   ├── recapService.ts    # Inline recap generation using MongoDB data + LLM provider
+│   │   │   ├── mongoFormatting.ts # Chat reply formatting for instant query results
+│   │   │   ├── recapService.ts    # Inline recaps: MongoDB data, prompt builders, LLM call
 │   │   │   └── index.ts           # Barrel export
 │   │   ├── githubSync/            # GitHub Hub sync engine (REST API + MongoDB cache)
 │   │   │   ├── syncService.ts     # Main orchestrator: priority-queue loop (hot PRs, backfill, org sync, contributions)
@@ -517,7 +517,7 @@ son-of-steve/
 │   │   │   ├── uploadRepo.ts      # MongoDB CRUD for durable upload job tracking (per-file status, progress)
 │   │   │   ├── index.ts           # Barrel export
 │   │   │   ├── research/          # Advanced RAG research pipeline
-│   │   │   │   ├── pipeline.ts        # Pipeline runner/orchestrator (simple + deep strategies, budget enforcement)
+│   │   │   │   ├── pipeline.ts        # Runner for simple + deep (stage order, round loop, convergence, budgets); hands agent runs to agentLoop
 │   │   │   │   ├── llmClient.ts       # Lightweight OpenAI-compatible LLM client for research reasoning calls
 │   │   │   │   ├── auditLog.ts        # AuditEmitter + StepRecorder for structured audit logging
 │   │   │   │   ├── auditRepo.ts       # MongoDB CRUD for research_sessions collection
@@ -525,12 +525,12 @@ son-of-steve/
 │   │   │   │   ├── stages/
 │   │   │   │   │   ├── queryAnalyzer.ts   # Query decomposition, complexity classification, step-back queries
 │   │   │   │   │   ├── queryExpander.ts   # HyDE hypothetical document generation + multi-query embedding
-│   │   │   │   │   ├── retriever.ts       # Multi-query vector search wrapper (wraps existing twoStageSearch)
+│   │   │   │   │   ├── retriever.ts       # Per query and KB: vector probe, then hybridSearch (vector + FTS5, RRF)
 │   │   │   │   │   ├── evaluator.ts       # LLM reranking + CRAG relevance evaluation + re-query generation
-│   │   │   │   │   ├── reasoner.ts        # Iterative follow-up retrieval (convergence detection)
-│   │   │   │   │   └── synthesizer.ts     # Final context assembly with inline citations
+│   │   │   │   │   ├── reasoner.ts        # Sufficiency check and follow-up queries for the next deep round
+│   │   │   │   │   └── synthesizer.ts     # Context string with inline citations; LLM-written answer for kb_search
 │   │   │   │   └── agent/
-│   │   │   │       ├── agentLoop.ts       # ReAct agent loop (Phase 4)
+│   │   │   │       ├── agentLoop.ts       # ReAct agent loop: tool-calling turns, LLM-call and wall-time budgets
 │   │   │   │       ├── agentTools.ts      # Tool definitions: search_kb, keyword_search, evaluate_relevance, generate_hyde, etc.
 │   │   │   │       └── agentPrompts.ts    # Agent system prompt builder
 │   │   │   └── raptor/            # RAPTOR tree preprocessing
@@ -555,7 +555,7 @@ son-of-steve/
 │   │   │   ├── prompts.ts            # LLM prompt templates for extraction, curation, reflection, evolution
 │   │   │   └── pipelines/
 │   │   │       ├── episodeRecorder.ts    # Pipeline A: record interaction episodes (zero LLM)
-│   │   │       ├── factExtractor.ts      # Pipeline B: Mem0-style fact extraction + curation (1-2 LLM calls)
+│   │   │       ├── factExtractor.ts      # Pipeline B: Mem0-style fact extraction + curation (1 LLM call)
 │   │   │       ├── signalCollector.ts    # Pipeline C: implicit feedback signal detection (zero LLM)
 │   │   │       ├── reflectionEngine.ts   # Pipeline D: periodic reflection + user profile synthesis (N LLM calls)
 │   │   │       └── memoryEvolver.ts      # Pipeline E: A-MEM-style memory linking + evolution (0-1 LLM calls)
@@ -615,12 +615,12 @@ son-of-steve/
 │               ├── chat/          # ChatsList, ChatDetail (with inline image rendering)
 │               ├── jobs/          # JobsList, JobDetail, JobRow, etc.
 │               ├── kb/            # KBList, KBDetail, KBPlayground, kbShared, ResearchPlayground, ResearchTimeline, ResearchHistory, RaptorStatus, RaptorTree, StrategyComparison
-│               ├── github/        # GitHubPage, GitHubPrsView, GitHubContributionsView, GitHubSyncDashboard, GitHubSettingsView, TeamMemberRoster
+│               ├── github/        # GitHubPage, GitHubPrsView, GitHubContributionsView, GitHubSyncDashboard, GitHubSettingsView, ScopeToggle, TeamCombobox, TeamMemberRoster
 │               ├── workers/       # WorkersList, WorkerCard, WorkerDetail, SpawnWorkerModal
 │               ├── registry/      # RepoRegistryEditor
 │               ├── routing/       # RoutingConfigEditor, ParameterListEditor, ExecutionEditor
 │               ├── models/        # ModelsPage, ModelAutocomplete
-│               ├── research/      # ResearchPage (global config, strategy comparison)
+│               ├── research/      # ResearchPage (global config; hosts the playground, comparison and history from kb/)
 │               └── shared/        # PageHeader, NavTab, HoverRow, Badge, Spinner, etc.
 │
 ├── docs/                  # Documentation
@@ -680,11 +680,11 @@ Responding to PR review comments is fundamentally different from creating new co
 
 ### Why split GitHub queries into instant vs. recap?
 
-GitHub queries like "my open PRs" or "team review requests" read directly from the MongoDB sync cache and return instantly in the Slack reply. Recap summaries ("my weekly recap", "team recap") also read from MongoDB but additionally run an LLM call to generate a narrative — these execute inline on the server using `recapService.ts` and the LLM provider (no background jobs or `claude` CLI). A single polymorphic `github` tool in the LLM router handles both; the `commandExecutor` dispatches to the right path based on the `query_type`.
+GitHub queries like "my open PRs" or "team review requests" read directly from the MongoDB sync cache and return instantly in the Slack reply. Recap summaries ("my weekly recap", "team recap") also read from MongoDB but additionally run an LLM call to generate a narrative — these execute inline on the server using `recapService.ts` and the LLM provider (no background jobs or `claude` CLI). A single polymorphic `github` tool in the LLM router handles both: `executeAction` hands `github_query` to `executeGithubQuery`, which picks the instant or recap path from the action's `instant_types` and `summary_types`.
 
 ### Why a local vector database for knowledge bases?
 
-LanceDB is embedded (no external service), stores data on the local filesystem alongside the rest of Son of Steve, and supports efficient vector similarity search. This aligns with the local-first philosophy — no data leaves the machine. The alternative (Pinecone, Weaviate, etc.) would add an external dependency and potentially send embeddings to a cloud service. LanceDB tables are per-KB, so creating/dropping a KB is just creating/dropping a table.
+LanceDB is embedded (no external service), stores data on the local filesystem alongside the rest of Son of Steve, and supports efficient vector similarity search. This keeps storage local: vectors, keyword indexes and metadata never leave the machine, though chunk text is sent to the embedding API and RAPTOR and image enrichment send text to the research LLM ([what leaves the machine](KNOWLEDGE_BASES.md#what-leaves-the-machine)). The alternative (Pinecone, Weaviate, etc.) would add an external dependency and store the embeddings in a cloud service. LanceDB tables are per-KB, so creating/dropping a KB is just creating/dropping a table.
 
 ### Why scope-based KB filtering?
 
@@ -692,7 +692,7 @@ Different knowledge bases contain different types of context (design docs, codin
 
 ### Why hybrid search (vector + keyword) instead of vector-only?
 
-Vector similarity search is powerful for semantic matching but can miss exact keyword matches — e.g., a query for "RAPTOR" might rank a semantically-similar chunk about "tree indexing" higher than a chunk that literally contains "RAPTOR" in the text. SQLite FTS5 provides BM25-scored keyword search that catches these cases. The two result sets are merged via **Reciprocal Rank Fusion (RRF)** with k=60, which produces a unified ranking that respects both semantic relevance and keyword precision. Each KB gets its own SQLite FTS5 database file (`fts_{kb_id}.sqlite`) stored alongside LanceDB data, with lazy schema migration via the `user_version` pragma. FTS records also store `UNINDEXED` metadata columns (`section`, `page`, `file_path`, `parent_dir`) so keyword-only hits can provide the same rich metadata as vector results. The `hybridSearch()` function wraps both retrieval paths and is the primary search interface used by the research pipeline retriever and the ReAct agent's `keyword_search` tool.
+Vector similarity search is powerful for semantic matching but can miss exact keyword matches — e.g., a query for "RAPTOR" might rank a semantically-similar chunk about "tree indexing" higher than a chunk that literally contains "RAPTOR" in the text. SQLite FTS5 provides BM25-scored keyword search that catches these cases. The two result sets are merged via **Reciprocal Rank Fusion (RRF)** with k=60, which produces a unified ranking that respects both semantic relevance and keyword precision. Each KB gets its own SQLite FTS5 database file (`fts_<kb_id>.sqlite`, with hyphens in the id replaced by underscores) stored alongside LanceDB data, with lazy schema migration via the `user_version` pragma. FTS records also store `UNINDEXED` metadata columns (`section`, `page`, `file_path`, `parent_dir`) so keyword-only hits can provide the same rich metadata as vector results. The `hybridSearch()` function wraps both retrieval paths. Cross-KB search, the research pipeline's retriever and the research agent's search tools use it; the agent's `keyword_search` tool queries FTS5 directly. See [Hybrid search](KNOWLEDGE_BASES.md#hybrid-search).
 
 ### Why per-KB SQLite files instead of a single database?
 

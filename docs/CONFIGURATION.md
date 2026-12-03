@@ -29,9 +29,9 @@ All configuration is via environment variables in a single `.env` file (see `.en
 | `DISCORD_BOT_USER_ID` | No | Bot's Discord user ID (same as Application ID). Required if Discord is enabled. |
 | `SOS_DISCORD_JOB_OWNER` | No (default: `SOS_OWNER_ID`) | The Discord user ID trusted as the owner. Only needed if it differs from `SOS_OWNER_ID` |
 | `SOS_DISCORD_NOTIFY_USER` | No | Always @-mention this Discord user ID in bot messages (for personal notifications) |
-| `SOS_GITHUB_ORG` | No | Default GitHub organization slug for team queries (e.g., `my-company`) |
-| `SOS_GITHUB_TEAM_SLUG` | No | Default GitHub team slug for team queries (e.g., `platform-eng`) |
-| `SOS_GITHUB_USERNAME` | No | GitHub username for personal queries. Auto-detected via `gh api user` if not set. |
+| `SOS_GITHUB_ORG` | No | GitHub organization for the GitHub Hub and GitHub chat queries (e.g., `acme`). See [GitHub Hub](#github-hub-sync-engine) |
+| `SOS_GITHUB_TEAM_SLUG` | No | Default GitHub team for team queries (e.g., `platform`) |
+| `SOS_GITHUB_USERNAME` | No | GitHub username for "my" queries. Settings override it. Without either, the web UI uses the token owner's login; chat "my" queries find nothing |
 | `SOS_ROUTING_CONFIG` | No | Path to `routing-config.yaml`. Auto-generated with defaults if missing. Falls back to same directory as `SOS_REPO_REGISTRY`. |
 | `SOS_MODEL_CONFIG` | No | Path to `model-config.yaml`. Auto-generated with defaults if missing. |
 | `SOS_WORKSPACE_ROOT` | No | Directory for clones/worktrees (also used by server for worktree status endpoint) |
@@ -67,14 +67,14 @@ One Anthropic key (or a gateway through `SOS_LLM_BASE_URL`) runs the coding pipe
 
 ## GitHub Hub (Sync Engine)
 
-The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync. Configuration uses a three-tier precedence: MongoDB settings (from the UI Settings tab) > environment variables > defaults. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Setting the org in the UI, or switching sync back on, starts sync without a restart; unticking "Enable background sync" pauses it.
+The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activity with background sync; see [GITHUB_HUB.md](GITHUB_HUB.md) for how it works. Configuration uses a three-tier precedence: MongoDB settings (Git → Settings in the web UI) > environment variables > defaults. Sync, the web UI and GitHub chat queries all resolve it the same way. It is **off unless both `SOS_GITHUB_TOKEN` and an org are configured**; there is no default org or team. Setting the org in the UI, or switching sync back on, starts sync without a restart; unticking "Enable background sync" pauses it. The token, chunk and interval variables have no UI setting. They and the history depth are read when sync starts, so changing them needs a restart.
 
 | Variable | Required | Description |
 |---|---|---|
 | `SOS_GITHUB_TOKEN` | Only if GitHub Hub sync is used | GitHub Personal Access Token (classic PAT with `repo` + `read:org` scopes, SSO-authorized). Required for the sync engine. |
 | `SOS_GITHUB_ORG` | Only if GitHub Hub sync is used | GitHub organization slug. No default; sync stays off without it. |
 | `SOS_GITHUB_TEAM_SLUG` | No | GitHub team slug within the org, used by team queries and recaps |
-| `SOS_GITHUB_USERNAME` | No | GitHub username for personal queries |
+| `SOS_GITHUB_USERNAME` | No | GitHub username for "my" queries. Without it (or a Settings value), the web UI's "Me" scope uses the token owner's login |
 | `SOS_GITHUB_HISTORY_DAYS` | No (default: `365`) | How many days of history to backfill |
 | `SOS_GITHUB_CHUNK_DAYS` | No (default: `28`) | Size of each backfill chunk in days |
 | `SOS_GITHUB_CHUNK_EPOCH` | No (default: `2024-01-01`) | Epoch anchor date for deterministic chunk boundaries |
@@ -86,24 +86,25 @@ The GitHub Hub feature provides a MongoDB-cached view of your org's GitHub activ
 
 | Variable | Required | Description |
 |---|---|---|
-| `SOS_EMBEDDING_PROVIDER` | No (default: `openai`) | Embedding provider. Currently supports `openai` (works with any OpenAI-compatible API). |
-| `SOS_EMBEDDING_MODEL` | No (default: `text-embedding-3-small`) | Embedding model name |
+| `SOS_EMBEDDING_PROVIDER` | No (default: `openai`) | Read and logged only: `openai` and `openai_compatible` behave the same. Any OpenAI-compatible API works through `SOS_EMBEDDING_BASE_URL`. |
+| `SOS_EMBEDDING_MODEL` | No (default: `text-embedding-3-small`) | Embedding model name. Takes effect after a restart, and existing knowledge bases aren't re-embedded: re-create them after a change ([details](KNOWLEDGE_BASES.md#changing-the-embedding-model)) |
 | `SOS_EMBEDDING_API_KEY` | Only if KB is used | API key for the embedding provider. Falls back to `OPENAI_API_KEY` if not set. |
 | `SOS_EMBEDDING_BASE_URL` | No | Custom base URL for the embedding API (e.g., a LiteLLM proxy). Defaults to `https://api.openai.com/v1`. |
 | `SOS_EMBEDDING_DIMENSIONS` | No | Optional dimension override passed to the embedding API (for models that support configurable output dimensions). |
-| `SOS_KB_STORAGE_DIR` | No | Directory for LanceDB vector data and SQLite FTS5 keyword indexes. Defaults to `$SOS_WORKSPACE_ROOT/kb` or `.sos-kb` in the project root. Each KB gets a LanceDB table and a `fts_{kb_id}.sqlite` file in this directory. |
+| `SOS_KB_STORAGE_DIR` | No | Directory for LanceDB vector data and SQLite FTS5 keyword indexes. Defaults to `$SOS_WORKSPACE_ROOT/kb`, or `.sos-kb` in the server's working directory. Each KB gets a LanceDB table `kb_<kb_id>` and a file `fts_<kb_id>.sqlite` in this directory, with hyphens in the id replaced by underscores. |
 | `SOS_KB_MAX_UPLOAD_MB` | No (default: `50`) | Maximum size of a single uploaded file. Uploads are streamed to a staging directory (`<os tmpdir>/sos-kb-uploads`) rather than held in memory; larger files are rejected with HTTP 413. |
 | `SOS_KB_MAX_FILES_PER_UPLOAD` | No (default: `50`) | Maximum number of files in one upload request; more are rejected with HTTP 400. Zip large folders or upload in batches. |
-| `SOS_KB_MAX_EXTRACTED_MB` | No (default: `500`) | Maximum total bytes extracted from a single `.zip`/`.tar`/`.tar.gz` archive. Checked before extraction (declared zip sizes, decompressed tar stream size) and again on what landed on disk. |
+| `SOS_KB_MAX_EXTRACTED_MB` | No (default: `500`) | Maximum total bytes extracted from a single `.zip`/`.tar`/`.tar.gz`/`.tgz` archive (tar must be POSIX ustar, uncompressed or gzip). Checked before extraction (declared zip sizes, decompressed tar stream size) and again on what landed on disk. |
 | `SOS_KB_MAX_ARCHIVE_ENTRIES` | No (default: `5000`) | Maximum number of entries (files + directories) in a single archive. Archives containing absolute paths, `..` segments, symlinks/hard links or special files are rejected outright. |
+| `SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS` | No (default: `120`) | Quiet period after the last upload or document removal before a knowledge base's RAPTOR tree is rebuilt automatically. Each upload or removal restarts the timer. |
 
-RAPTOR summary trees are rebuilt from scratch: the previous summary levels are replaced, never mixed with new ones. A failed summarization call fails the build and records the error, instead of quietly storing raw chunk excerpts as "summaries". After uploads, a rebuild is scheduled once uploads go quiet (`SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS`, default `120`), so a burst of uploads leads to one rebuild instead of one per upload. Builds interrupted by a restart are marked as such at startup.
+RAPTOR summary trees are rebuilt from scratch: the previous summary levels are replaced, never mixed with new ones. A failed summarization call fails the build and records the error, instead of quietly storing raw chunk excerpts as "summaries". After uploads and document removals, a rebuild is scheduled once they go quiet (`SOS_RAPTOR_AUTO_BUILD_DELAY_SECONDS`), so a burst of uploads leads to one rebuild instead of one per upload. Removing a document also deletes the knowledge base's summaries at once, and a build already running stops, so removed text leaves search right away. Automatic rebuilds call the research LLM once per cluster. Builds interrupted by a restart are marked as such at startup. See [RAPTOR](KNOWLEDGE_BASES.md#raptor).
 
 Vector search (knowledge base and memory) uses **cosine similarity**, from 0 (unrelated) to 1 (same direction). Every similarity setting means that: a KB's `min_similarity_score` (default 0.3), the research strategies' thresholds, and the memory thresholds. Earlier versions converted LanceDB's default L2 distance with `1/(1+d)`, which gave even unrelated text about 0.33, so thresholds below that let everything through. Existing vector data doesn't need re-indexing.
 
 ## Research Pipeline (LLM)
 
-The research pipeline uses a separate, typically cheaper LLM for its internal reasoning calls (query analysis, evaluation, reasoning, agent loop). This is independent of the main LLM provider used for Slack/chat routing.
+The research pipeline uses a separate, typically cheaper LLM at an OpenAI-compatible endpoint: for query analysis, HyDE, reranking and grading, query reformulation, reasoning, the agent loop and its tools, `kb_search` answers, and KB-enriched image prompts (chunk filtering and the rewrite). It is independent of the main LLM provider used for Slack/chat routing, and doesn't use the provider settings in `model-config.yaml`. RAPTOR summaries and the memory pipelines use the same key and base URL with their own model roles. How research works: [RESEARCH_PIPELINE.md](RESEARCH_PIPELINE.md).
 
 | Variable | Required | Description |
 |---|---|---|
@@ -113,7 +114,7 @@ The research pipeline uses a separate, typically cheaper LLM for its internal re
 | `SOS_RESEARCH_LLM_TEMPERATURE` | No (default: not sent) | Temperature for research LLM calls. Leave unset for Claude models, which reject sampling parameters. |
 | `SOS_RESEARCH_LLM_MAX_TOKENS` | No (default: `2048`) | Max output tokens per research LLM call. |
 
-The model can also be overridden per-session via the Research Playground's model selector or `config_overrides.model` in API calls. Other `config_overrides` are limited to the stage toggles and budgets, clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); LLM calls made inside agent tools count toward the budget. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
+A research model changed on the Models page, or in `model-config.yaml`, applies to the next call without a restart. The model can also be overridden per run via the Research Playground's model field or `config_overrides.model` in API calls. Other `config_overrides` are limited to the five stage toggles, the budgets (`max_iterations`, `max_llm_calls`, `max_retrieval_calls`, `max_wall_time_ms`) and the retrieval settings (`max_chunks_per_query`, `min_similarity_score`, `dedup_threshold`), clamped to safe ranges (for example at most 30 LLM calls, 10 iterations and 120 s of wall time); see [Overrides](RESEARCH_PIPELINE.md#overrides). LLM calls made inside agent tools count toward the agent's budget, though not toward its reported metrics. Research, embedding and reranker HTTP calls time out (120 s, 60 s and 30 s).
 
 ## Model Configuration
 
@@ -149,7 +150,7 @@ The active model registry is exposed via `GET /api/web/models` and logged at ser
 
 ## Unified Context Layer
 
-The unified context assembly layer (`src/server/context/`) searches both Knowledge Bases and Memory in parallel, cross-ranks results via an LLM reranker, evaluates context sufficiency, and automatically escalates to deep research when needed. The assembled context is injected into the system prompt via the `{CONTEXT}` placeholder.
+The unified context assembly layer (`src/server/context/`) searches both Knowledge Bases and Memory in parallel. When both return results, an LLM reranker cross-ranks them and judges whether they suffice; if they don't, it runs one `deep` research pass. With results from only one source, or without a reranker key, items are sorted by their raw search scores and nothing escalates. The assembled context is injected into the system prompt via the `{CONTEXT}` placeholder. See [CONTEXT_ASSEMBLY.md](CONTEXT_ASSEMBLY.md).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -158,10 +159,12 @@ The unified context assembly layer (`src/server/context/`) searches both Knowled
 | `SOS_CONTEXT_MAX_TOKENS` | `3500` | Shared token budget for the final context string injected into the system prompt |
 | `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` | `5` | Maximum number of candidate items to feed to the reranker from each source (KB, Memory) |
 | `SOS_CONTEXT_MAX_CONTENT_CHARS_RERANKER` | `800` | Maximum character length per candidate in the reranker prompt (content is truncated beyond this) |
-| `SOS_CONTEXT_LLM_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the context reranker LLM |
+| `SOS_CONTEXT_LLM_API_KEY` | Falls back to `OPENAI_API_KEY` | API key for the context reranker LLM. `SOS_RESEARCH_LLM_API_KEY` is not used here |
 | `SOS_CONTEXT_LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL for the context reranker LLM API |
 
-Retrieved knowledge-base and memory text is always wrapped in a `<retrieved_context>` block labeled as data, not instructions, before it reaches an LLM.
+The two switches are on only for the exact value `true`. `SOS_CONTEXT_DEEP_ENABLED=false` turns escalation off for every caller, including `POST /api/worker/context` requests that send `allowDeep: true`.
+
+Retrieved knowledge-base and memory text, the reranker's candidates and the user profile are always wrapped in a `<retrieved_context>` block labeled as data, not instructions, before they reach an LLM.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -175,21 +178,21 @@ context: gpt-4.1-mini
 
 ## Memory System
 
-The persistent memory system learns from the owner's interactions (chat, research, jobs, GitHub queries) and injects relevant context into future conversations. Configuration uses environment variables with sensible defaults; settings saved in the web UI's Memory tab override them, are validated against these keys and types, and take effect immediately (including the on/off switch).
+The memory system learns from the owner's chat interactions (Slack and Discord mentions from the owner, and every web chat message) and injects relevant memories and a user profile into later prompts. It needs the embedding and LLM keys above. Configuration uses environment variables with sensible defaults; settings saved in the web UI's Memory tab override them, are validated against these keys and types, and take effect immediately (including the on/off switch). Saving stores every value as an override; **Reset to Defaults** (`DELETE /api/web/memory/config`) removes them all. [MEMORY.md](MEMORY.md) describes the pipelines, search and storage in detail.
 
-Memory belongs to the owner. The web API derives the owner from server config (the Slack owner, else the Discord owner) and never from a request body; a request may only pick among the owner's own IDs. The fact extractor may update or invalidate only memories it was shown for that owner.
+Memory belongs to the owner. The web API derives the owner from server config (the Slack owner, else the Discord owner, else `owner` on a web-only install) and never from a request body; a request may only pick among the owner's own IDs. The fact extractor may update or invalidate only memories it was shown for that owner.
 
 | Variable | Default | Description |
 |---|---|---|
 | `SOS_MEMORY_ENABLED` | `true` | Enable/disable the entire memory system |
-| `SOS_MEMORY_MODEL` | `gpt-4.1-mini` | LLM model for fact extraction, curation, reflection, and evolution |
-| `SOS_MEMORY_RETRIEVAL_MAX_MEMORIES` | `8` | Max memories injected into `{MEMORY_CONTEXT}` |
-| `SOS_MEMORY_RETRIEVAL_MAX_TOKENS` | `1500` | Token budget for `{MEMORY_CONTEXT}` |
-| `SOS_MEMORY_RETRIEVAL_MIN_SCORE` | `0.3` | Minimum composite score for a memory to be included in context |
+| `SOS_MEMORY_MODEL` | `gpt-4.1-mini` | LLM model for fact extraction, curation, reflection, and evolution (the `memory` role; `model-config.yaml` takes precedence) |
+| `SOS_MEMORY_RETRIEVAL_MAX_MEMORIES` | `8` | Max memories injected into the legacy `{MEMORY_CONTEXT}`, and the default `limit` of `POST /api/web/memory/search`. The default `{CONTEXT}` path takes `SOS_CONTEXT_MAX_CANDIDATES_PER_SOURCE` memories instead |
+| `SOS_MEMORY_RETRIEVAL_MAX_TOKENS` | `1500` | Token budget for the legacy `{MEMORY_CONTEXT}` only; `{CONTEXT}` shares `SOS_CONTEXT_MAX_TOKENS` |
+| `SOS_MEMORY_RETRIEVAL_MIN_SCORE` | `0.3` | Minimum composite score for a memory to be returned by any memory search |
 | `SOS_MEMORY_RECENCY_HALFLIFE_DAYS` | `30` | Half-life (in days) for the recency decay function in composite scoring |
-| `SOS_MEMORY_EXTRACTION_MIN_TURNS` | `1` | Minimum conversation turns before extraction triggers |
+| `SOS_MEMORY_EXTRACTION_MIN_TURNS` | `1` | Not used |
 | `SOS_MEMORY_EXTRACTION_SKIP_ACTIONS` | `no_op` | Comma-separated routed actions to skip extraction for |
-| `SOS_MEMORY_EXTRACTION_MAX_FACTS` | `5` | Max facts extracted per LLM call |
+| `SOS_MEMORY_EXTRACTION_MAX_FACTS` | `5` | Number of facts the extraction prompt asks for at most (a prompt instruction, not enforced) |
 | `SOS_MEMORY_WEIGHT_SIMILARITY` | `0.45` | Weight for vector similarity in composite scoring (sum of all weights should be 1.0) |
 | `SOS_MEMORY_WEIGHT_RECENCY` | `0.20` | Weight for recency in composite scoring |
 | `SOS_MEMORY_WEIGHT_IMPORTANCE` | `0.20` | Weight for importance in composite scoring |
@@ -199,8 +202,8 @@ Memory belongs to the owner. The web API derives the owner from server config (t
 | `SOS_MEMORY_EVOLUTION_LINK_THRESHOLD` | `0.6` | Minimum similarity for creating a memory link |
 | `SOS_MEMORY_REFLECTION_ENABLED` | `true` | Enable periodic reflection and user profile synthesis |
 | `SOS_MEMORY_REFLECTION_INTERVAL_HOURS` | `24` | Minimum hours between reflection runs per owner |
-| `SOS_MEMORY_REFLECTION_MIN_EPISODES` | `10` | Minimum new episodes required to trigger reflection |
-| `SOS_MEMORY_SIGNAL_DELAY_MS` | `300000` | Delay (ms) before collecting feedback signals (default: 5 min) |
+| `SOS_MEMORY_REFLECTION_MIN_EPISODES` | `10` | Episodes needed for a reflection run: new since the last run for scheduled runs, any of the latest 200 for manual runs |
+| `SOS_MEMORY_SIGNAL_DELAY_MS` | `300000` | Age (ms) at which an episode's feedback signals are collected, once (default: 5 min) |
 | `SOS_MEMORY_SIGNAL_NO_RESPONSE_TIMEOUT_MS` | `1800000` | Timeout (ms) for detecting "no response" signal (default: 30 min) |
 | `SOS_MEMORY_STORAGE_DIR` | `$SOS_WORKSPACE_ROOT/memory` (or `.sos-memory` in the project root if no workspace root) | Directory for memory LanceDB vector data and SQLite FTS5 keyword indexes |
 
@@ -214,14 +217,14 @@ Memory configuration can also be edited at runtime via `PUT /api/web/memory/conf
 
 ## Routing Config: Research Strategy
 
-The `routing-config.yaml` supports an optional `kb_research_strategy` field at the top level to enable the research pipeline for chat/Slack KB context injection:
+`routing-config.yaml` accepts two optional top-level fields for the **legacy** `{KB_CONTEXT}` placeholder. The Research page's Global Research Config card edits them.
 
 ```yaml
-kb_research_strategy: "simple"  # "simple", "deep", or "agent" — omit to use basic vector search
-kb_context_max_tokens: 4000     # max token budget for KB context (optional)
+kb_research_strategy: "simple"  # "simple", "deep", or "agent"; omit for a plain KB search
+kb_context_max_tokens: 2000     # KB context budget at 4 characters per token (default 2000)
 ```
 
-When set, the message router uses the research pipeline (instead of basic vector search) to build KB context for LLM calls. This applies to both Slack and web chat conversations.
+They apply only when the system prompt template has no `{CONTEXT}` placeholder (or unified context assembly fails). Then, for every trusted chat message on Slack, Discord or web chat, the router runs research with that strategy (scopes `chat` and `all`), cuts its context to the budget, and fills `{KB_CONTEXT}`; if research fails it falls back to a plain KB search. The shipped template uses `{CONTEXT}`, which unified context assembly fills (its budget is `SOS_CONTEXT_MAX_TOKENS`), so these fields have no effect by default. See [Legacy KB context](RESEARCH_PIPELINE.md#legacy-kb-context-and-the-research-page-settings).
 
 ## Worker
 

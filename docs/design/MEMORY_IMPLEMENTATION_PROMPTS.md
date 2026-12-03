@@ -2,7 +2,7 @@
 
 > Written together with coding agents in March 2026 and kept as a record. It may not match the current code; see [ARCHITECTURE](../ARCHITECTURE.md).
 
-> **Status**: Historical — all sessions have been executed and the memory system is fully implemented (see `docs/MEMORY_SYSTEM_DESIGN.md`, Phases 1–7 complete). Retained as a record of the implementation process.
+> **Status**: Historical — all sessions have been executed and the memory system is fully implemented (Phases 1–7 complete). Retained as a record of the implementation process. The design specification these prompts cite as `docs/MEMORY_SYSTEM_DESIGN.md` has become the reference [MEMORY.md](../MEMORY.md), which describes the system as it works now.
 >
 > Copy-paste each prompt into a fresh agent session. Execute in order.
 > Each session creates a branch, implements, tests, and opens a PR.
