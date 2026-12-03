@@ -20,6 +20,7 @@ import { synthesizeForUser } from "../kb/research/stages/synthesizer.js";
 import { getStrategyConfig } from "../kb/research/strategies.js";
 import type { CommandContext, CommandResult } from "../slack/commandExecutor.js";
 import type { RoutedAction } from "../slack/messageRouter.js";
+import { chatSafeError } from "./executors/context.js";
 import type { ResearchExecution } from "./routingTypes.js";
 import { renderTemplate, type TemplateContext } from "./template.js";
 
@@ -194,8 +195,11 @@ export async function executeResearch(
     });
 
     const errorReply = execDef.reply_error
-      ? renderTemplate(execDef.reply_error, tplCtx(action, ctx, { error: errorMessage }))
-      : `⚠️ Knowledge base search failed: ${errorMessage}`;
+      ? renderTemplate(
+          execDef.reply_error,
+          tplCtx(action, ctx, { error: chatSafeError(errorMessage) }),
+        )
+      : `⚠️ Knowledge base search failed: ${chatSafeError(errorMessage)}`;
 
     const finalErrorReply =
       action.reply && action.reply !== "On it." ? `${action.reply}\n\n${errorReply}` : errorReply;
