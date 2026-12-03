@@ -54,6 +54,18 @@ export function isPrDraft(worktreePath: string, branch: string): boolean {
   }
 }
 
+/**
+ * "sos: " and the job's generated title, or else the task's first line, cut at
+ * a word boundary. Task text is often a long instruction, not a title.
+ */
+export function prTitle(taskText: string, jobTitle?: string, max = 72): string {
+  const text = (jobTitle?.trim() || taskText.trim().split("\n")[0]).replace(/\s+/g, " ");
+  if (text.length <= max) return `sos: ${text}`;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `sos: ${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, "")}…`;
+}
+
 export function createPr(
   worktreePath: string,
   repo: RepoEntry,
@@ -64,9 +76,10 @@ export function createPr(
   slackPermalink?: string,
   reviewers?: string[],
   draft?: boolean,
+  jobTitle?: string,
 ): PrCreateResult {
   const isDraft = draft ?? repo.pr?.draft_by_default ?? true;
-  const title = redactSecrets(`sos: ${taskText.slice(0, 72)}`);
+  const title = redactSecrets(prTitle(taskText, jobTitle));
 
   const bodyLines: string[] = [];
   bodyLines.push(`## Son of Steve — task \`${taskId}\``);

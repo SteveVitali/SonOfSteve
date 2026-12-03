@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type FakeCli, installFakeCli } from "./fakeCli.testutil.js";
-import { createPr, detectExistingPr, promotePr } from "./pr.js";
+import { createPr, detectExistingPr, promotePr, prTitle } from "./pr.js";
 import type { RepoEntry } from "./repoRegistry.js";
 
 const PR_URL = "https://github.com/octo-org/octo-repo/pull/7";
@@ -49,7 +49,7 @@ describe("createPr (real child processes, fake gh on PATH)", () => {
     const [create] = fake.calls();
     expect(create.argv.slice(0, 3)).toEqual(["gh", "pr", "create"]);
     const title = create.argv[create.argv.indexOf("--title") + 1];
-    expect(title).toBe(`sos: ${taskText.slice(0, 72)}`);
+    expect(title).toBe(prTitle(taskText));
     // The body goes over stdin, not a predictable /tmp file.
     expect(create.argv[create.argv.indexOf("--body-file") + 1]).toBe("-");
     expect(create.stdin).toContain(taskText);
@@ -103,5 +103,18 @@ describe("createPr (real child processes, fake gh on PATH)", () => {
     expect(edit?.argv.at(-1)).toBe("alice,bob");
 
     expect(() => promotePr("--repo=evil/x")).toThrow(/Cannot parse GitHub PR URL/);
+  });
+});
+
+describe("prTitle", () => {
+  it("prefers the job's title and otherwise cuts the task at a word", () => {
+    expect(prTitle("anything", "  Add a farewell helper ")).toBe("sos: Add a farewell helper");
+    const task =
+      'In sos-demo, add a farewell(name) function in src/greet.js that returns "Goodbye, <name>!", with a test.';
+    expect(prTitle(task)).toBe(
+      "sos: In sos-demo, add a farewell(name) function in src/greet.js that…",
+    );
+    expect(prTitle("Fix the bug\nDetails follow here")).toBe("sos: Fix the bug");
+    expect(prTitle("x".repeat(100)).length).toBeLessThanOrEqual(5 + 72);
   });
 });

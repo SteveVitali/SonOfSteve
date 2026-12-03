@@ -11,6 +11,7 @@ import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
 import type { CICheckResult, CIProvider } from "./ci/ciProvider.js";
 import { type FakeCli, installFakeCli } from "./fakeCli.testutil.js";
+import { prTitle } from "./pr.js";
 import { runJob } from "./runJob.js";
 import { worktreePool } from "./worktreePool.js";
 
@@ -217,9 +218,16 @@ ${extra}`,
 
     expect(api.awaitApproval).toHaveBeenCalledOnce();
     const [create] = ghCalls("pr", "create");
-    expect(create.argv[create.argv.indexOf("--title") + 1]).toBe(`sos: ${task.slice(0, 72)}`);
+    expect(create.argv[create.argv.indexOf("--title") + 1]).toBe(prTitle(task));
     expect(create.stdin).toContain(task);
     expect(() => execFileSync("ls", [marker], { stdio: "ignore" })).toThrow();
+  });
+
+  it("titles the PR with the job's generated title when there is one", async () => {
+    installClaude(fake, `${edit}\n${succeed}`);
+    await run(makeApi(), { title: "Fix the greeting typo" });
+    const [create] = ghCalls("pr", "create");
+    expect(create.argv[create.argv.indexOf("--title") + 1]).toBe("sos: Fix the greeting typo");
   });
 
   it("finishes without a PR when the agent changes nothing", async () => {

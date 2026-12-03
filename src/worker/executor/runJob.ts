@@ -568,6 +568,8 @@ export async function runJob(
           checks.summary,
           job.slack?.permalink,
           job.reviewers,
+          undefined,
+          job.title,
         );
         prUrl = prResult.url;
         prIsDraft = prResult.draft ?? false;

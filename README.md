@@ -25,6 +25,8 @@ npm start
 
 Open <http://localhost:3000> and sign in with your `SOS_INTERNAL_API_TOKEN`. Create a job from the Jobs tab, or ask for one in Chats.
 
+If port 3000 is taken, set `SOS_SERVER_PORT` in `.env`. Newer npm versions list packages whose install scripts didn't run; nothing needs approving.
+
 To use it from chat, follow [Slack setup](docs/SLACK_SETUP.md) or [Discord setup](docs/DISCORD_SETUP.md). Either is optional.
 
 ## How it works
