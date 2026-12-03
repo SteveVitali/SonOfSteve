@@ -1,24 +1,46 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { SIGNED_OUT_EVENT } from "./api.js";
-import { CreateJobForm } from "./components/CreateJobForm.js";
-import { ChatDetail } from "./components/chat/ChatDetail.js";
 import { ChatsList } from "./components/chat/ChatsList.js";
 import { GitHubPage } from "./components/github/GitHubPage.js";
-import { JobDetail } from "./components/jobs/JobDetail.js";
 import { JobsList } from "./components/jobs/JobsList.js";
-import { KBDetail } from "./components/kb/KBDetail.js";
 import { KBList } from "./components/kb/KBList.js";
-import { MemoryPage } from "./components/memory/MemoryPage.js";
-import { ModelsPage } from "./components/models/ModelsPage.js";
-import { ResearchPage } from "./components/research/ResearchPage.js";
-import { RoutingConfigEditor } from "./components/routing/RoutingConfigEditor.js";
 import { NavTab } from "./components/shared/NavTab.js";
 import { TokenSetup } from "./components/TokenSetup.js";
-import { WorkerDetail } from "./components/workers/WorkerDetail.js";
 import { WorkersList } from "./components/workers/WorkersList.js";
 import { AppDataProvider } from "./stores/AppDataContext.js";
 import { css } from "./styles/theme.js";
+
+// Pages load when first opened; the list views below are always mounted.
+const WorkerDetail = lazy(() =>
+  import("./components/workers/WorkerDetail.js").then((m) => ({ default: m.WorkerDetail })),
+);
+const ChatDetail = lazy(() =>
+  import("./components/chat/ChatDetail.js").then((m) => ({ default: m.ChatDetail })),
+);
+const KBDetail = lazy(() =>
+  import("./components/kb/KBDetail.js").then((m) => ({ default: m.KBDetail })),
+);
+const ResearchPage = lazy(() =>
+  import("./components/research/ResearchPage.js").then((m) => ({ default: m.ResearchPage })),
+);
+const MemoryPage = lazy(() =>
+  import("./components/memory/MemoryPage.js").then((m) => ({ default: m.MemoryPage })),
+);
+const RoutingConfigEditor = lazy(() =>
+  import("./components/routing/RoutingConfigEditor.js").then((m) => ({
+    default: m.RoutingConfigEditor,
+  })),
+);
+const ModelsPage = lazy(() =>
+  import("./components/models/ModelsPage.js").then((m) => ({ default: m.ModelsPage })),
+);
+const CreateJobForm = lazy(() =>
+  import("./components/CreateJobForm.js").then((m) => ({ default: m.CreateJobForm })),
+);
+const JobDetail = lazy(() =>
+  import("./components/jobs/JobDetail.js").then((m) => ({ default: m.JobDetail })),
+);
 
 function AppShell() {
   const location = useLocation();
@@ -89,18 +111,20 @@ function AppShell() {
       </div>
 
       {/* Sub-pages rendered via Routes */}
-      <Routes>
-        <Route path="/workers/:id" element={<WorkerDetail />} />
-        <Route path="/chats/:id" element={<ChatDetail />} />
-        <Route path="/knowledge/:id" element={<KBDetail />} />
-        <Route path="/research" element={<ResearchPage />} />
-        <Route path="/memory" element={<MemoryPage />} />
-        <Route path="/routing" element={<RoutingConfigEditor />} />
-        <Route path="/models" element={<ModelsPage />} />
-        <Route path="/jobs/new" element={<CreateJobForm />} />
-        <Route path="/jobs/:taskId" element={<JobDetail />} />
-        <Route path="*" element={null} />
-      </Routes>
+      <Suspense fallback={<div style={{ color: "var(--fg2)", padding: 20 }}>Loading...</div>}>
+        <Routes>
+          <Route path="/workers/:id" element={<WorkerDetail />} />
+          <Route path="/chats/:id" element={<ChatDetail />} />
+          <Route path="/knowledge/:id" element={<KBDetail />} />
+          <Route path="/research" element={<ResearchPage />} />
+          <Route path="/memory" element={<MemoryPage />} />
+          <Route path="/routing" element={<RoutingConfigEditor />} />
+          <Route path="/models" element={<ModelsPage />} />
+          <Route path="/jobs/new" element={<CreateJobForm />} />
+          <Route path="/jobs/:taskId" element={<JobDetail />} />
+          <Route path="*" element={null} />
+        </Routes>
+      </Suspense>
     </div>
   );
 }

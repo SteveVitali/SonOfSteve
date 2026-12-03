@@ -258,7 +258,7 @@ export function RoutingConfigEditor() {
               value={config?.model || ""}
               // biome-ignore lint/suspicious/noExplicitAny: dynamic config type
               onChange={(e) => updateConfig((prev: any) => ({ ...prev, model: e.target.value }))}
-              placeholder="claude-sonnet-5-5"
+              placeholder="Default: SOS_LLM_MODEL (claude-haiku-5-5)"
             />
           </div>
 

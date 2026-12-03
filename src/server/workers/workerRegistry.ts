@@ -23,6 +23,8 @@ interface WorkerEntry {
 }
 
 const workers = new Map<string, WorkerEntry>();
+/** Subscribers to every worker's log lines (one stream for the whole UI). */
+const allLogSubscribers = new Set<(line: WorkerLogLine) => void>();
 
 // --- Registration ---
 
@@ -53,9 +55,9 @@ export function deregisterWorker(workerId: string): boolean {
   const entry = workers.get(workerId);
   if (!entry) return false;
   // Notify any log subscribers that the stream is ending
-  for (const sub of entry.logSubscribers) {
-    sub({ worker_id: workerId, loop_index: -1, line: "", ts: "" }); // sentinel
-  }
+  const sentinel = { worker_id: workerId, loop_index: -1, line: "", ts: "" };
+  for (const sub of entry.logSubscribers) sub(sentinel);
+  for (const sub of allLogSubscribers) sub(sentinel);
   entry.logSubscribers.clear();
   workers.delete(workerId);
   log.info("Worker deregistered", { worker_id: workerId });
@@ -145,6 +147,7 @@ export function pushLogLine(line: WorkerLogLine): void {
   for (const sub of entry.logSubscribers) {
     sub(line);
   }
+  for (const sub of allLogSubscribers) sub(line);
 }
 
 export function getLogHistory(workerId: string, loopIndex?: number): WorkerLogLine[] {
@@ -152,6 +155,22 @@ export function getLogHistory(workerId: string, loopIndex?: number): WorkerLogLi
   if (!entry) return [];
   if (loopIndex == null) return [...entry.logRing];
   return entry.logRing.filter((l) => l.loop_index === loopIndex);
+}
+
+/** The buffered log lines of every registered worker. */
+export function getAllLogHistory(): WorkerLogLine[] {
+  return [...workers.values()].flatMap((entry) => entry.logRing);
+}
+
+/**
+ * Every worker's log lines, including workers registered later. A line with an
+ * empty `ts` means that worker deregistered.
+ */
+export function subscribeToAllLogs(callback: (line: WorkerLogLine) => void): () => void {
+  allLogSubscribers.add(callback);
+  return () => {
+    allLogSubscribers.delete(callback);
+  };
 }
 
 export function subscribeToLogs(
