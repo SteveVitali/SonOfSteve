@@ -608,7 +608,7 @@ son-of-steve/
 │       └── src/
 │           ├── main.tsx
 │           ├── App.tsx            # SPA shell: nav tabs + routing
-│           ├── api.ts             # Typed fetch client for /api/web/*
+│           ├── api.ts           # Re-exports the API client in api/ (one file per area)
 │           ├── stores/
 │           │   └── AppDataContext.tsx  # Shared state + polling (jobs, PRs, workers, etc.)
 │           └── components/

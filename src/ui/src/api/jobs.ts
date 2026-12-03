@@ -1,0 +1,150 @@
+/** Jobs. */
+import { request } from "./client.js";
+
+export interface Job {
+  _id?: string;
+  task_id: string;
+  job_type?: string;
+  source: { type: string; event_id?: string };
+  requested_by: string;
+  slack_requester?: string;
+  discord_requester?: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  slack?: { channel_id?: string; thread_ts?: string; message_ts?: string; permalink?: string };
+  title?: string;
+  task_text: string;
+  repo_hint?: string;
+  pr_url?: string;
+  test_level?: string;
+  ci_fix_enabled?: boolean;
+  reviewers?: string[];
+  claimed_by?: string;
+  lease_expires_at?: string;
+  heartbeat_at?: string;
+  attempt?: number;
+  run_started_at?: string;
+  run_ended_at?: string;
+  repos_resolved?: string[];
+  branch_name?: string;
+  worktree_slot?: string;
+  pr_urls?: string[];
+  ci?: {
+    provider?: string;
+    runs?: Array<{ url: string; status: string; conclusion?: string; updated_at?: string }>;
+  };
+  result_summary?: string;
+  // biome-ignore lint/suspicious/noExplicitAny: dynamic API type
+  error?: { code?: string; message: string; details?: any };
+  metrics?: {
+    durations?: Record<string, number>;
+    claude?: {
+      sessions?: Array<{
+        phase: string;
+        model?: string;
+        input_tokens?: number;
+        output_tokens?: number;
+        duration_ms?: number;
+        duration_api_ms?: number;
+        num_turns?: number;
+        cost_usd?: number;
+        cost_source?: string;
+      }>;
+      total_input_tokens?: number;
+      total_output_tokens?: number;
+      total_cost_usd?: number;
+      cost_source?: string;
+    };
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: dynamic API type
+  events?: Array<{ at: string; node_id?: string; type: string; payload?: any }>;
+  parent_task_id?: string;
+  needs_plan?: boolean;
+  plan?: {
+    summary: string;
+    generated_at?: string;
+    model?: string;
+    input_tokens?: number;
+    output_tokens?: number;
+    cost_usd?: number;
+  };
+}
+
+export async function listJobs(params: {
+  status?: string;
+  requested_by?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ jobs: Job[]; total: number }> {
+  const qs = new URLSearchParams();
+  if (params.status) qs.set("status", params.status);
+  if (params.requested_by) qs.set("requested_by", params.requested_by);
+  if (params.q) qs.set("q", params.q);
+  if (params.limit) qs.set("limit", String(params.limit));
+  if (params.offset) qs.set("offset", String(params.offset));
+  return request("GET", `/jobs?${qs.toString()}`);
+}
+
+export async function getJob(taskId: string): Promise<{ job: Job }> {
+  return request("GET", `/jobs/${taskId}`);
+}
+
+export async function createJob(data: {
+  requested_by: string;
+  task_text: string;
+  repo_hint?: string;
+  test_level?: string;
+  ci_fix_enabled?: boolean;
+  reviewers?: string[];
+}): Promise<{ job: Job }> {
+  return request("POST", "/jobs", data);
+}
+
+export async function cancelJob(taskId: string): Promise<{ job: Job }> {
+  return request("POST", `/jobs/${taskId}/cancel`);
+}
+
+export async function retryJob(taskId: string): Promise<{ job: Job }> {
+  return request("POST", `/jobs/${taskId}/retry`);
+}
+
+export async function deleteJob(taskId: string): Promise<{ job: Job }> {
+  return request("DELETE", `/jobs/${taskId}`);
+}
+
+export async function promotePr(taskId: string, reviewers?: string[]): Promise<{ job: Job }> {
+  return request("POST", `/jobs/${taskId}/promote-pr`, { reviewers });
+}
+
+export async function respondToComments(taskId: string): Promise<{ job: Job }> {
+  return request("POST", `/jobs/${taskId}/respond-to-comments`);
+}
+
+export async function confirmPlan(taskId: string, revisedTaskText?: string): Promise<{ job: Job }> {
+  return request("POST", `/jobs/${taskId}/confirm-plan`, {
+    ...(revisedTaskText ? { revised_task_text: revisedTaskText } : {}),
+  });
+}
+
+export async function createRespondToCommentsJob(data: {
+  requested_by: string;
+  pr_url: string;
+}): Promise<{ job: Job }> {
+  return request("POST", "/jobs/respond-to-comments", data);
+}
+
+export async function createSelfReviewPrJob(data: {
+  requested_by: string;
+  pr_url: string;
+}): Promise<{ job: Job }> {
+  return request("POST", "/jobs/self-review-pr", data);
+}
+
+export async function createAddReviewCommentsJob(data: {
+  requested_by: string;
+  pr_url: string;
+}): Promise<{ job: Job }> {
+  return request("POST", "/jobs/add-review-comments", data);
+}
