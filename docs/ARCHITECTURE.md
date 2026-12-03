@@ -62,8 +62,8 @@ The server is the **single source of truth** for job state. It:
 7. **Runs a WebSocket server** for real-time worker log streaming and command dispatch
 8. **Provides a chat/conversation API** backed by the same LLM routing as Slack
 9. **Manages knowledge bases** with vector-indexed document storage (hierarchical path metadata, breadcrumb-enriched embeddings), **hybrid search** (LanceDB vector similarity + SQLite FTS5 keyword search merged via Reciprocal Rank Fusion), streaming ingestion progress, context injection into LLM calls, an **advanced research pipeline** (multi-stage RAG with simple/deep/agent strategies, LLM-driven query analysis, CRAG-style grading by an LLM, iterative follow-up retrieval, and a ReAct agent with `keyword_search` tool), full **audit logging** of research sessions, **RAPTOR-style tree** preprocessing (recursive k-means clustering and summarization of KB chunks for hierarchical retrieval), and **KB-enriched image generation** (vector search + evaluator filtering + LLM prompt rewriting)
-10. **Runs the GitHub Hub sync engine** — background priority-queue loop that hot-syncs open PRs, backfills historical chunks, warm-syncs org/team membership, and rebuilds contribution aggregations. Uses Octokit with dual rate limiters (REST 5,000/hr + Search 30/min token bucket) and deterministic epoch-anchored 28-day chunks stored in MongoDB. See [design/GITHUB_HUB_DESIGN.md](design/GITHUB_HUB_DESIGN.md) for details.
-11. **Caches GitHub PR stats** (TTL-based) to avoid API rate limit exhaustion
+10. **Runs the GitHub Hub sync engine** — a background priority-queue loop that refreshes open and recently updated PRs (and their reviews and comment stats), backfills PR history in epoch-anchored 28-day chunks, syncs org teams and members, and rebuilds daily contribution counts, all into MongoDB. It uses Octokit with a REST budget (5,000/hr, 20% held back) and a Search token bucket (30/min). The Git tab, the GitHub API endpoints and the `github` chat action read only from MongoDB. See [GITHUB_HUB.md](GITHUB_HUB.md).
+11. **Serves PR comment stats** for job rows from the synced `github_prs` collection (`POST /api/web/prs/stats`), with no GitHub calls
 12. **Can spawn and kill worker processes** via `child_process` (detached process groups for reliable cleanup)
 13. **Serves the React SPA** as static files (production build)
 14. **Runs the persistent memory system** — an interaction-agnostic learning system that records episodes from all interaction paths (Slack, Discord, web chat), extracts facts via LLM (Mem0-style ADD/UPDATE/DELETE/NOOP curation), collects implicit feedback signals (gratitude, correction, rephrase, job outcomes), runs periodic reflection to consolidate episodes into higher-level insights and user profiles, and self-organizes memories via A-MEM-inspired link evolution. Retrieved memories are injected into the system prompt as `{MEMORY_CONTEXT}` and `{USER_CONTEXT}` alongside existing KB context, using hybrid search (LanceDB vector + SQLite FTS5 keyword + RRF) with composite scoring (similarity + recency + importance + access frequency). Five async pipelines (Episode Recording, Fact Extraction, Signal Collection, Reflection & Consolidation, Memory Evolution) run post-hoc so memory writing never blocks the interaction hot path. See [design/MEMORY_SYSTEM_DESIGN.md](design/MEMORY_SYSTEM_DESIGN.md) for the full design.
@@ -105,9 +105,9 @@ Nineteen collections:
 - **`github_teams`** — Cached GitHub team metadata.
 - **`github_prs`** — Cached pull request documents with review and comment stats.
 - **`github_contributions`** — Pre-aggregated contribution metrics per user.
-- **`github_sync_chunks`** — Backfill chunk state tracking (status, pages fetched, resumability).
-- **`github_sync_state`** — Sync engine cursor/state tracking (e.g., last hot/warm sync timestamps).
-- **`github_sync_log`** — Timestamped sync activity log (displayed in UI via SSE stream).
+- **`github_sync_chunks`** — Backfill chunk state (status, attempts, PR count, error). A chunk interrupted mid-fetch starts over.
+- **`github_sync_state`** — Per-org hot-sync cursor and each sync task's last run time.
+- **`github_sync_log`** — Timestamped sync activity log, kept 7 days (TTL index) and streamed to the UI over SSE.
 - **`github_settings`** — UI-editable GitHub Hub configuration (org, team, sync toggles, etc.).
 - **`generated_images`** — Stored generated images (base64 data, metadata, 90-day TTL index).
 - **`raptor_trees`** — RAPTOR tree build status and metadata per knowledge base.
@@ -122,7 +122,7 @@ Nineteen collections:
 - `{ status, lease_expires_at }` — compound (reclaim expired leases)
 - `kb_id` — unique (knowledge base lookup)
 - `{ kb_id, name }` — compound unique (document dedup within a KB)
-- `{ org, data_type, chunk_start }` — compound (GitHub sync chunk lookup)
+- `{ org, data_type, chunk_start }` — unique (GitHub sync chunk lookup; the other GitHub indexes are listed in [GITHUB_HUB.md](GITHUB_HUB.md#data-model))
 - `memory_id` — unique (memory note lookup)
 - `{ owner, memory_type, updated_at }` — compound (memory listing by owner/type, sorted by recency)
 - `{ owner, invalidated_at }` — compound (active/invalidated memory filtering)
@@ -140,7 +140,7 @@ A React + Vite SPA that calls `/api/web/*` endpoints. Authenticated via the same
 - **Chats** — conversational interface using the same LLM routing as Slack; can create jobs, check status, and chat
 - **Jobs** — list with filters (status, user, search), detail view with full event timeline and cost metrics, create/cancel/retry/delete, respond-to-PR-comments
 - **Workers** — live worker health dashboard with per-loop status, spawn new workers, shutdown, live log terminal with Claude output streaming via SSE
-- **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (cached PRs with filtering by scope, repo, author, status), **Contributions** (charts and leaderboards, team/member browser), **Sync** (backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (in-browser YAML editor for the repo registry), and **Settings** (org, team, history depth, sync intervals, token validation)
+- **Git** — GitHub Hub dashboard with five sub-tabs: **Pull Requests** (synced PRs with a Me / My Team / My Org scope, state filter, sorting and job triggers), **Contributions** (summary, weekly chart and leaderboard), **Sync** (engine state, backfill progress, chunk timeline, rate limit gauges, live SSE activity feed, manual triggers), **Repos** (form editor for the worker repo registry), and **Settings** (token status, org, username, history depth, default scope and range, sync switch, team picker and roster)
 - **Knowledge** — create/manage knowledge bases, upload documents or folders (with real-time per-file progress), test semantic search in the KBPlayground, configure scopes and chunking parameters, **RAPTOR tree** visualization (build/rebuild indices, interactive cluster hierarchy explorer)
 - **Research** — global research config controls (chat/Slack strategy, max context tokens persisted to routing-config.yaml), **Research Playground** (run queries with simple/deep/agent strategies, real-time NDJSON-streamed pipeline timeline, model selector), **Strategy Comparison** (all strategies side by side on one query), and **Research History** (paginated session browser with timeline drill-down)
 - **Memory** — browse and search persistent memories (facts, reflections, user profiles), view interaction episodes with extracted memories and feedback signals, manually edit or invalidate memories, trigger reflection, and edit memory system configuration
@@ -471,8 +471,8 @@ son-of-steve/
 │   │   │   └── index.ts               # Provider factory
 │   │   ├── github/                # GitHub queries via MongoDB cache (instant queries, inline recaps)
 │   │   │   ├── mongoQueries.ts    # MongoDB-backed GitHub queries (PRs, reviews, team activity)
-│   │   │   ├── mongoFormatting.ts # Slack formatting for query results + LLM prompt builders
-│   │   │   ├── recapService.ts    # Inline recap generation using MongoDB data + LLM provider
+│   │   │   ├── mongoFormatting.ts # Chat reply formatting for instant query results
+│   │   │   ├── recapService.ts    # Inline recaps: MongoDB data, prompt builders, LLM call
 │   │   │   └── index.ts           # Barrel export
 │   │   ├── githubSync/            # GitHub Hub sync engine (REST API + MongoDB cache)
 │   │   │   ├── syncService.ts     # Main orchestrator: priority-queue loop (hot PRs, backfill, org sync, contributions)
@@ -615,7 +615,7 @@ son-of-steve/
 │               ├── chat/          # ChatsList, ChatDetail (with inline image rendering)
 │               ├── jobs/          # JobsList, JobDetail, JobRow, etc.
 │               ├── kb/            # KBList, KBDetail, KBPlayground, kbShared, ResearchPlayground, ResearchTimeline, ResearchHistory, RaptorStatus, RaptorTree, StrategyComparison
-│               ├── github/        # GitHubPage, GitHubPrsView, GitHubContributionsView, GitHubSyncDashboard, GitHubSettingsView, TeamMemberRoster
+│               ├── github/        # GitHubPage, GitHubPrsView, GitHubContributionsView, GitHubSyncDashboard, GitHubSettingsView, ScopeToggle, TeamCombobox, TeamMemberRoster
 │               ├── workers/       # WorkersList, WorkerCard, WorkerDetail, SpawnWorkerModal
 │               ├── registry/      # RepoRegistryEditor
 │               ├── routing/       # RoutingConfigEditor, ParameterListEditor, ExecutionEditor
@@ -680,7 +680,7 @@ Responding to PR review comments is fundamentally different from creating new co
 
 ### Why split GitHub queries into instant vs. recap?
 
-GitHub queries like "my open PRs" or "team review requests" read directly from the MongoDB sync cache and return instantly in the Slack reply. Recap summaries ("my weekly recap", "team recap") also read from MongoDB but additionally run an LLM call to generate a narrative — these execute inline on the server using `recapService.ts` and the LLM provider (no background jobs or `claude` CLI). A single polymorphic `github` tool in the LLM router handles both; the `commandExecutor` dispatches to the right path based on the `query_type`.
+GitHub queries like "my open PRs" or "team review requests" read directly from the MongoDB sync cache and return instantly in the Slack reply. Recap summaries ("my weekly recap", "team recap") also read from MongoDB but additionally run an LLM call to generate a narrative — these execute inline on the server using `recapService.ts` and the LLM provider (no background jobs or `claude` CLI). A single polymorphic `github` tool in the LLM router handles both: `executeAction` hands `github_query` to `executeGithubQuery`, which picks the instant or recap path from the action's `instant_types` and `summary_types`.
 
 ### Why a local vector database for knowledge bases?
 
