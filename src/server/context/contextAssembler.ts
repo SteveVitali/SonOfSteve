@@ -19,11 +19,10 @@
 import { getCapabilities } from "../../shared/capabilities.js";
 import type { KBScope } from "../../shared/kbTypes.js";
 import { createLogger } from "../../shared/logger.js";
-import type { MemoryConfig } from "../../shared/memoryTypes.js";
 import { researchKnowledgeBases, searchKnowledgeBases } from "../kb/kbService.js";
 import { buildUserContext } from "../memory/contextBuilder.js";
-import { loadMemoryConfig } from "../memory/memoryConfig.js";
 import { searchMemories } from "../memory/memorySearch.js";
+import { getActiveMemoryConfig } from "../memory/memoryService.js";
 import { loadContextConfig } from "./contextConfig.js";
 import { normalizeKBResults, normalizeMemoryResults } from "./contextNormalizer.js";
 import { rerankAndEvaluate, shouldRunReranker } from "./contextReranker.js";
@@ -33,10 +32,6 @@ import type { AssembleContextParams, AssemblyResult, ContextItem } from "./conte
 const log = createLogger("server:context:assembler");
 
 // ─── Helpers ─────────────────────────────────────────────────
-
-function isMemoryEnabled(): boolean {
-  return (process.env.SOS_MEMORY_ENABLED ?? "true") === "true";
-}
 
 /**
  * Merge and interleave items from multiple sources by raw_score descending.
@@ -58,19 +53,15 @@ export async function assembleContext(params: AssembleContextParams): Promise<As
   const start = Date.now();
   const config = loadContextConfig();
   const maxTokens = params.maxTokens ?? config.maxTokens;
-  const allowDeep = params.allowDeepEscalation ?? config.deepEscalationEnabled;
+  // SOS_CONTEXT_DEEP_ENABLED is a ceiling: a caller can turn escalation off, not on.
+  const allowDeep = (params.allowDeepEscalation ?? true) && config.deepEscalationEnabled;
 
   // ─── Step 1: Fast Parallel Retrieval ─────────────────────
   const capabilities = getCapabilities();
-  const memoryEnabled = isMemoryEnabled() && capabilities.memory.enabled;
-  let memoryConfig: MemoryConfig | undefined;
-  if (memoryEnabled) {
-    try {
-      memoryConfig = loadMemoryConfig();
-    } catch {
-      // Memory config load failed — proceed without memory
-    }
-  }
+  // The memory system's own effective config, so the Memory → Config switch and
+  // settings saved in the web UI apply here too. Null when memory is off or its
+  // stores aren't ready: then no memories and no profile go into the prompt.
+  const memoryConfig = getActiveMemoryConfig();
 
   const [kbResults, memoryResults, userProfile] = await Promise.all([
     // KB search — only with an embedding key
@@ -81,8 +72,8 @@ export async function assembleContext(params: AssembleContextParams): Promise<As
         })
       : Promise.resolve([]),
 
-    // Memory search — only if enabled and configured
-    memoryEnabled && memoryConfig
+    // Memory search — only while memory is on
+    memoryConfig
       ? searchMemories(params.query, params.owner, memoryConfig, {
           limit: config.maxCandidatesPerSource,
         }).catch((err) => {
@@ -91,8 +82,8 @@ export async function assembleContext(params: AssembleContextParams): Promise<As
         })
       : Promise.resolve([]),
 
-    // User profile — always fetched if memory enabled
-    memoryEnabled ? buildUserContext(params.owner).catch(() => "") : Promise.resolve(""),
+    // User profile — only while memory is on
+    memoryConfig ? buildUserContext(params.owner).catch(() => "") : Promise.resolve(""),
   ]);
 
   // ─── Step 2: Normalize ───────────────────────────────────
