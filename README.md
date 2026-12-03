@@ -1,5 +1,7 @@
 # Son of Steve
 
+<img src="docs/assets/logo.png" alt="" width="96" align="right">
+
 [![CI](https://github.com/SteveVitali/SonOfSteve/actions/workflows/ci.yml/badge.svg)](https://github.com/SteveVitali/SonOfSteve/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](.nvmrc)
