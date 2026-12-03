@@ -8,7 +8,7 @@ import { expectedActions, grade, loadCases, SIDE_EFFECTS } from "./grade.js";
 const here = import.meta.dirname;
 const { cases } = loadCases(path.join(here, "cases.yaml"));
 const config = parseYaml(
-  readFileSync(path.join(here, "../../../routing-config.yaml"), "utf-8"),
+  readFileSync(path.join(here, "../../../routing-config.default.yaml"), "utf-8"),
 ) as RoutingConfig;
 
 describe("routing eval cases", () => {
