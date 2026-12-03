@@ -83,9 +83,15 @@ export function getDiffVsBase(worktreePath: string, baseBranch: string): string 
   }
 }
 
-export function getDiffStats(worktreePath: string): string {
+/**
+ * Files changed on the branch since it left the base branch. The branch can end
+ * with several commits (the agent's, the review's, CI fixes), so `HEAD~1` would
+ * show only the last one.
+ */
+export function getDiffStats(worktreePath: string, baseBranch: string): string {
   try {
-    return git(["diff", "--stat", "HEAD~1", "HEAD"], { cwd: worktreePath });
+    const range = `origin/${assertSafeRef(baseBranch, "base branch")}...HEAD`;
+    return git(["diff", "--stat", range], { cwd: worktreePath });
   } catch {
     return "";
   }

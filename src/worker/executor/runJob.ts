@@ -652,7 +652,13 @@ export async function runJob(
           timeoutMinutes: CI_TIMEOUT_MINUTES,
         });
     const resultSummary = [
-      buildResultSummary(worktreePath, claudeResult.summary, checks.summary, prUrl),
+      buildResultSummary(
+        worktreePath,
+        repo.default_branch,
+        claudeResult.summary,
+        checks.summary,
+        prUrl,
+      ),
       warning,
     ]
       .filter(Boolean)
