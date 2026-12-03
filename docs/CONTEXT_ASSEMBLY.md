@@ -380,7 +380,7 @@ Defined in [`contextRoutes.ts`](../src/server/context/contextRoutes.ts) and moun
 
 The response is `{ context, profile, metadata }` from the `AssemblyResult` (without `was_deep`). An exception returns 500 with the error message.
 
-The worker authenticates with `SOS_INTERNAL_API_TOKEN`, the same token as the web login unless `SOS_WEB_TOKEN` sets a separate one. The route takes `owner` from the body, so a holder of that token can read any owner's memory context through it. That is by design: with the same token the web API can already read every memory.
+The worker authenticates with `SOS_INTERNAL_API_TOKEN`, which is also the web login unless `SOS_WEB_TOKEN` sets a separate one. The route takes `owner` from the body and doesn't check it against a job, so a holder of that token can read the memory context of any owner ID. A server has one owner, and every memory belongs to that owner under their Slack, Discord or web ID, so this gives a worker the owner's own context, which its jobs are meant to use. Keep the worker token as private as the web token: [SECURITY.md](../SECURITY.md) lists what each token can do.
 
 ## Job context
 
