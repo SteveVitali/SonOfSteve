@@ -32,7 +32,7 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.17.0",
     "@lancedb/lancedb": "^0.42.1",
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
@@ -42,7 +42,7 @@
     "discord.js": "^14.28.1",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "mongodb": "^7.1.0",
+    "mongodb": "^7.10.0",
     "multer": "^2.5.0",
     "openai": "^7.65.0",
     "pdf-parse": "^2.4.5",
@@ -54,8 +54,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
-    "@types/adm-zip": "^0.5.7",
+    "@biomejs/biome": "^2.6.10",
+    "@types/adm-zip": "^0.6.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.0",
     "@types/multer": "^2.3.0",
@@ -65,9 +65,9 @@
     "@types/supertest": "^7.2.1",
     "@types/uuid": "^11.0.0",
     "@types/ws": "^8.18.2",
-    "@vitejs/plugin-react": "^6.3.0",
-    "@vitest/coverage-v8": "^4.1.12",
-    "concurrently": "^10.0.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "concurrently": "^10.1.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
     "mongodb-memory-server": "^11.4.0",
@@ -76,8 +76,8 @@
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0",
-    "vitest": "^4.1.12"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "lint-staged": {
     "*.{ts,tsx,js,mjs}": [
