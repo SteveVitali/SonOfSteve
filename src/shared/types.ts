@@ -90,10 +90,7 @@ export type JobEvent = z.infer<typeof JobEvent>;
 
 // --- Metrics ---
 export type JobType =
-  | "create"
-  | "respond_to_pr_comments"
-  | "self_review_pr"
-  | "add_pr_review_comments";
+  "create" | "respond_to_pr_comments" | "self_review_pr" | "add_pr_review_comments";
 
 export type GithubQueryType =
   | "my_review_requests"

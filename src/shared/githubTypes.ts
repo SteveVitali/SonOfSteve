@@ -109,12 +109,7 @@ export interface GitHubSyncChunk {
 
 export type SyncLogLevel = "info" | "warn" | "error" | "debug";
 export type SyncLogCategory =
-  | "backfill"
-  | "hot_sync"
-  | "rate_limit"
-  | "org_sync"
-  | "live_fallback"
-  | "contribution_sync";
+  "backfill" | "hot_sync" | "rate_limit" | "org_sync" | "live_fallback" | "contribution_sync";
 
 export interface GitHubSyncLogEntry {
   ts: Date;

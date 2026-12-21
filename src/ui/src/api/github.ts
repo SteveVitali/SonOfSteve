@@ -57,14 +57,7 @@ export interface GitHubHubPrsResponse {
 }
 
 export type PrSortField =
-  | "updated"
-  | "created"
-  | "title"
-  | "author"
-  | "repo"
-  | "state"
-  | "size"
-  | "reviews";
+  "updated" | "created" | "title" | "author" | "repo" | "state" | "size" | "reviews";
 
 export async function listGitHubPrs(params: {
   scope?: GitHubScope;
