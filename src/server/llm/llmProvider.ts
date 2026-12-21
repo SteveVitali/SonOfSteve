@@ -20,8 +20,7 @@ export interface LLMResponse {
 }
 
 export type ContentBlock =
-  | { type: "text"; text: string }
-  | { type: "image"; mediaType: string; base64: string };
+  { type: "text"; text: string } | { type: "image"; mediaType: string; base64: string };
 
 export interface ChatMessage {
   role: "user" | "assistant";
