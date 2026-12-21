@@ -56,12 +56,7 @@ export interface ResearchConsumer {
 }
 
 export type ResearchStage =
-  | "query_analysis"
-  | "query_expansion"
-  | "retrieval"
-  | "evaluation"
-  | "reasoning"
-  | "synthesis";
+  "query_analysis" | "query_expansion" | "retrieval" | "evaluation" | "reasoning" | "synthesis";
 
 export interface ResearchStep {
   step_id: string;
