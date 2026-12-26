@@ -216,8 +216,8 @@ Candidates are numbered from 0 in input order: the KB items, then the memory ite
 **Parsing** (`parseRerankerResponse()`):
 
 1. Invalid JSON: fall back to raw-score order with verdict `sufficient`.
-2. Indices in `ranked_indices` are kept in order if they are numbers in range and not repeated.
-3. Any index the model neither ranked nor dropped is appended in input order. Items in `dropped_indices` are left out. An index in both lists is kept.
+2. For `N` candidates, `ranked_indices` and `dropped_indices` accept only integers from 0 through `N - 1`. Each list keeps the first occurrence of each index in order.
+3. If the model both ranks and drops a candidate, the ranking wins. The parser appends any omitted candidates to the ranking in input order.
 4. A `sufficiency` other than the three labels becomes `sufficient`.
 5. `follow_up_queries` is kept only when the verdict is `insufficient`, with blank and non-string entries removed. The prompt asks for 1 to 3, but the code doesn't cap the number.
 
@@ -536,7 +536,6 @@ Tests: `contextAssembler.test.ts` (the UI memory switch and settings, and the de
 - The user profile is indexed as a memory and not filtered from search, so it can appear both in `{USER_CONTEXT}` and as an item in `{CONTEXT}` ([#115](https://github.com/SteveVitali/SonOfSteve/issues/115))
 - When the reranker doesn't run or fails, items are sorted by raw scores on different scales: KB similarity, unbounded BM25 values for keyword-only KB hits, and the memory composite. This also discards the RRF order of KB-only results ([#92](https://github.com/SteveVitali/SonOfSteve/issues/92))
 - No tests cover `contextRoutes` or the coding-job `SOS_JOB_KB_CONTEXT` gate, and the assembler's tests cover only the memory switch and the deep-escalation ceiling ([#107](https://github.com/SteveVitali/SonOfSteve/issues/107))
-- The reranker accepts non-integer indexes: `1.5` yields an undefined item, the serializer throws, and chat falls back to the legacy path ([#129](https://github.com/SteveVitali/SonOfSteve/issues/129))
 
 ## Not built
 

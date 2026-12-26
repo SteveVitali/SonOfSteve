@@ -293,7 +293,7 @@ The system prompt asks for a 1-5 score, a relevance label and a one-sentence rea
 
 Parsing rules:
 
-- entries with an index outside 1..N are ignored;
+- only the first entry for each integer index from 1 through N counts.
 - an unknown relevance becomes `ambiguous`, and a missing score becomes 3 (scores are clamped to 1-5);
 - chunks the model left out are added as `ambiguous` with score 3;
 - a reply that isn't JSON makes every chunk `ambiguous` with score 3;
@@ -780,4 +780,3 @@ Directions from the original design that the code doesn't have:
 - The agent's audit preview of tool results now shows mostly the untrusted-text note, not the result. ([#128](https://github.com/SteveVitali/SonOfSteve/issues/128))
 - The deep strategy's reasoning trace and the agent's `synthesize_answer` summary are model output derived from retrieved text, but they enter later prompts outside the untrusted wrapper. ([#139](https://github.com/SteveVitali/SonOfSteve/issues/139))
 - Extra HyDE answers aren't capped to the number of queries, because the loop's bound grows as it adds them. ([#140](https://github.com/SteveVitali/SonOfSteve/issues/140))
-- The evaluator doesn't drop repeated indexes in the rerank reply, so a chunk listed twice is kept twice. ([#129](https://github.com/SteveVitali/SonOfSteve/issues/129))

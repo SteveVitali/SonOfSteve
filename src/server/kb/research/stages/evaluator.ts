@@ -93,18 +93,34 @@ export async function runEvaluator(
     const parsed = JSON.parse(response.content);
     const rawEvals = Array.isArray(parsed.evaluations) ? parsed.evaluations : [];
 
-    evaluations = rawEvals
-      // biome-ignore lint/suspicious/noExplicitAny: dynamic JSON parse result
-      .filter((e: any) => typeof e.index === "number" && e.index >= 1 && e.index <= chunks.length)
-      // biome-ignore lint/suspicious/noExplicitAny: dynamic JSON parse result
-      .map((e: any) => ({
-        chunk: chunks[e.index - 1],
+    const seen = new Set<number>();
+    for (const e of rawEvals) {
+      const index = e?.index;
+      if (!Number.isInteger(index) || index < 1 || index > chunks.length || seen.has(index)) {
+        continue;
+      }
+      seen.add(index);
+      evaluations.push({
+        chunk: chunks[index - 1],
         relevance: (["correct", "incorrect", "ambiguous"].includes(e.relevance)
           ? e.relevance
           : "ambiguous") as "correct" | "incorrect" | "ambiguous",
         score: typeof e.score === "number" ? Math.max(1, Math.min(5, e.score)) : 3,
         reasoning: typeof e.reason === "string" ? e.reason : "",
-      }));
+      });
+    }
+
+    // The model may have skipped some of the one-based indices.
+    for (const [i, chunk] of chunks.entries()) {
+      if (!seen.has(i + 1)) {
+        evaluations.push({
+          chunk,
+          relevance: "ambiguous",
+          score: 3,
+          reasoning: "Not evaluated by LLM",
+        });
+      }
+    }
   } catch (err) {
     log.warn("Failed to parse evaluation response, treating all as ambiguous", {
       error: (err as Error).message,
@@ -115,19 +131,6 @@ export async function runEvaluator(
       score: 3,
       reasoning: "Evaluation parse failed",
     }));
-  }
-
-  // Ensure all chunks have evaluations (in case LLM missed some)
-  const evaluatedIndices = new Set(evaluations.map((e) => e.chunk));
-  for (const chunk of chunks) {
-    if (!evaluatedIndices.has(chunk)) {
-      evaluations.push({
-        chunk,
-        relevance: "ambiguous",
-        score: 3,
-        reasoning: "Not evaluated by LLM",
-      });
-    }
   }
 
   // Sort by score descending
