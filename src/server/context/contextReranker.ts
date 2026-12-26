@@ -167,7 +167,7 @@ export function parseRerankerResponse(raw: string, items: ContextItem[]): Rerank
   const ranked: ContextItem[] = [];
   const seen = new Set<number>();
   for (const idx of rankedIndices) {
-    if (typeof idx === "number" && idx >= 0 && idx < items.length && !seen.has(idx)) {
+    if (Number.isInteger(idx) && idx >= 0 && idx < items.length && !seen.has(idx)) {
       ranked.push(items[idx]);
       seen.add(idx);
     }
@@ -184,7 +184,7 @@ export function parseRerankerResponse(raw: string, items: ContextItem[]): Rerank
   // Build dropped list
   const dropped: ContextItem[] = [];
   for (const idx of droppedIndices) {
-    if (typeof idx === "number" && idx >= 0 && idx < items.length) {
+    if (Number.isInteger(idx) && idx >= 0 && idx < items.length && !seen.has(idx)) {
       dropped.push(items[idx]);
     }
   }

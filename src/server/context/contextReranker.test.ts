@@ -209,6 +209,18 @@ describe("parseRerankerResponse", () => {
     expect(result.ranked_items[2].id).toBe("c");
   });
 
+  it("ignores fractional indices and keeps ranked items out of the dropped list", () => {
+    const raw = JSON.stringify({
+      ranked_indices: [1.5, 2, 2, "1"],
+      dropped_indices: [2, 0.5, 0, 0],
+    });
+
+    const result = parseRerankerResponse(raw, items);
+
+    expect(result.ranked_items).toEqual([items[2], items[1]]);
+    expect(result.dropped_items).toEqual([items[0]]);
+  });
+
   it("deduplicates repeated indices", () => {
     const raw = JSON.stringify({
       ranked_indices: [0, 0, 1, 1],

@@ -64,6 +64,54 @@ describe("runEvaluator", () => {
     expect(result.evaluations[0]).toMatchObject({ chunk, relevance: "correct", score: 5 });
   });
 
+  it("counts only the first evaluation of each index when deciding whether to requery", async () => {
+    const config = getStrategyConfig("simple", { enable_crag: true });
+    const recorder = new AuditEmitter("q", ["chat"], config).startStep("evaluation", 0);
+    const chunks = [makeChunk("first"), makeChunk("second")];
+    const llm = makeLLM(
+      JSON.stringify({
+        evaluations: [
+          { index: 2, score: 4, relevance: "correct" },
+          { index: 2, score: 1, relevance: "incorrect" },
+          { index: 1, score: 5, relevance: "correct" },
+          { index: 2, score: 1, relevance: "incorrect" },
+        ],
+      }),
+    );
+
+    const result = await runEvaluator("q", chunks, config, llm, recorder);
+
+    expect(result.evaluations.map((e) => e.chunk)).toEqual(chunks);
+    expect(result.correct_count).toBe(2);
+    expect(result.incorrect_count).toBe(0);
+    expect(result.needs_requery).toBe(false);
+    expect(llm.chat).toHaveBeenCalledOnce();
+  });
+
+  it("ignores invalid indices and fills in omitted chunks as ambiguous", async () => {
+    const config = getStrategyConfig("simple", { enable_crag: false });
+    const recorder = new AuditEmitter("q", ["chat"], config).startStep("evaluation", 0);
+    const chunks = [makeChunk("first"), makeChunk("second")];
+    const llm = makeLLM(
+      JSON.stringify({
+        evaluations: [
+          { index: 1.5, score: 5 },
+          { index: "1" },
+          { index: 0 },
+          { index: 3 },
+          { index: 2, score: 5, relevance: "correct" },
+        ],
+      }),
+    );
+
+    const result = await runEvaluator("q", chunks, config, llm, recorder);
+
+    expect(result.evaluations).toMatchObject([
+      { chunk: chunks[1], score: 5, relevance: "correct" },
+      { chunk: chunks[0], score: 3, relevance: "ambiguous" },
+    ]);
+  });
+
   it("wraps the chunk excerpts in the CRAG reformulation prompt", async () => {
     const config = getStrategyConfig("simple", { enable_crag: true });
     const recorder = new AuditEmitter("q", ["chat"], config).startStep("evaluation", 0);
