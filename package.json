@@ -54,7 +54,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@types/adm-zip": "^0.6.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.0",
@@ -65,18 +65,18 @@
     "@types/supertest": "^7.2.1",
     "@types/uuid": "^11.0.0",
     "@types/ws": "^8.18.2",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "@vitest/coverage-v8": "^5.1.2",
     "concurrently": "^10.1.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.7.0",
+    "lint-staged": "^17.7.1",
     "mongodb-memory-server": "^12.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "lint-staged": {
