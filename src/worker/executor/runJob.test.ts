@@ -25,6 +25,13 @@ const TASK_ID = "0123456789abcdef";
 const RESULT = JSON.stringify({
   type: "result",
   result: "Fixed the greeting.",
+  model: "claude-sonnet-4",
+  usage: {
+    input_tokens: 7,
+    cache_read_input_tokens: 4000,
+    cache_creation_input_tokens: 200,
+    output_tokens: 60,
+  },
   total_cost_usd: 0.02,
   num_turns: 2,
 });
@@ -177,6 +184,16 @@ ${extra}`,
     expect([taskId, worker]).toEqual([TASK_ID, "w1"]);
     expect(result.pr_urls).toEqual([PR_URL]);
     // The coding run and the self-review run.
+    expect(result.metrics.claude).toMatchObject({
+      sessions: [
+        { cache_read_input_tokens: 4000, cache_creation_input_tokens: 200 },
+        { cache_read_input_tokens: 4000, cache_creation_input_tokens: 200 },
+      ],
+      total_input_tokens: 14,
+      total_cache_read_input_tokens: 8000,
+      total_cache_creation_input_tokens: 400,
+      cost_source: "provider",
+    });
     expect(result.metrics.claude.total_cost_usd).toBeCloseTo(0.04);
     expect(eventTypes(api)).toEqual(
       expect.arrayContaining([

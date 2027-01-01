@@ -1,10 +1,10 @@
 import { createLogger } from "../../shared/logger.js";
-import { computeTokenCost } from "../../shared/modelPricing.js";
 import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
 import { EventEmitter } from "../events.js";
 import type { ClaudeResult } from "./claude.js";
+import { claudeMetrics, toClaudeSession } from "./claudeMetrics.js";
 import { CanceledError, LeaseAbortedError, RequeueError } from "./errors.js";
 import type { WorktreeSlot } from "./worktreePool.js";
 import { worktreePool } from "./worktreePool.js";
@@ -47,49 +47,15 @@ export class ExecutorContext {
 
   // --- Claude session helpers ---
 
-  toClaudeSession(result: ClaudeResult, phase: ClaudeSession["phase"]): ClaudeSession {
-    const session: ClaudeSession = { phase, duration_ms: result.duration_ms };
-    if (result.model) session.model = result.model;
-    if (result.input_tokens != null) session.input_tokens = result.input_tokens;
-    if (result.output_tokens != null) session.output_tokens = result.output_tokens;
-    if (result.duration_api_ms != null) session.duration_api_ms = result.duration_api_ms;
-    if (result.num_turns != null) session.num_turns = result.num_turns;
-    if (result.cost_usd != null) {
-      session.cost_usd = result.cost_usd;
-      session.cost_source = "provider";
-    } else if (result.model && result.input_tokens != null && result.output_tokens != null) {
-      const computed = computeTokenCost(result.model, result.input_tokens, result.output_tokens);
-      if (computed != null) {
-        session.cost_usd = computed;
-        session.cost_source = "computed";
-      }
-    }
-    return session;
-  }
-
   pushClaudeSession(result: ClaudeResult, phase: ClaudeSession["phase"]): void {
-    this.claudeSessions.push(this.toClaudeSession(result, phase));
+    this.claudeSessions.push(toClaudeSession(result, phase));
   }
 
   // --- Metrics ---
 
   buildMetrics(): JobMetrics {
     this.durations.total_ms = Date.now() - this.startTime;
-    const totalIn = this.claudeSessions.reduce((s, c) => s + (c.input_tokens ?? 0), 0);
-    const totalOut = this.claudeSessions.reduce((s, c) => s + (c.output_tokens ?? 0), 0);
-    const totalCost = this.claudeSessions.reduce((s, c) => s + (c.cost_usd ?? 0), 0);
-    const hasProviderCost = this.claudeSessions.some((c) => c.cost_source === "provider");
-    const hasCost = this.claudeSessions.some((c) => c.cost_usd != null);
-    return {
-      durations: this.durations,
-      claude: {
-        sessions: this.claudeSessions,
-        total_input_tokens: totalIn > 0 ? totalIn : undefined,
-        total_output_tokens: totalOut > 0 ? totalOut : undefined,
-        total_cost_usd: hasCost ? totalCost : undefined,
-        cost_source: hasProviderCost ? "provider" : hasCost ? "computed" : undefined,
-      },
-    };
+    return { durations: this.durations, claude: claudeMetrics(this.claudeSessions) };
   }
 
   // --- Guards ---

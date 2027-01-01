@@ -1,12 +1,12 @@
 import { createLogger } from "../../shared/logger.js";
-import { computeTokenCost } from "../../shared/modelPricing.js";
 import { jobRequester } from "../../shared/owner.js";
-import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
+import type { JobDoc, JobMetrics } from "../../shared/types.js";
 import { wrapUntrustedContext } from "../../shared/untrusted.js";
 import type { WorkerApiClient } from "../apiClient.js";
 import type { WorkerConfig } from "../config.js";
 import { EventEmitter } from "../events.js";
-import { type ClaudeResult, formatThreadContext, runClaudePlan } from "./claude.js";
+import { formatThreadContext, runClaudePlan } from "./claude.js";
+import { claudeMetrics, toClaudeSession } from "./claudeMetrics.js";
 import { LeaseAbortedError, RequeueError } from "./errors.js";
 import { loadRegistry } from "./repoRegistry.js";
 import { resolveRepo } from "./repoResolver.js";
@@ -14,26 +14,6 @@ import { ensureClone } from "./workspace.js";
 import { type WorktreeSlot, worktreePool } from "./worktreePool.js";
 
 const log = createLogger("worker:runPlanJob");
-
-function toClaudeSession(result: ClaudeResult): ClaudeSession {
-  const session: ClaudeSession = { phase: "plan", duration_ms: result.duration_ms };
-  if (result.model) session.model = result.model;
-  if (result.input_tokens != null) session.input_tokens = result.input_tokens;
-  if (result.output_tokens != null) session.output_tokens = result.output_tokens;
-  if (result.duration_api_ms != null) session.duration_api_ms = result.duration_api_ms;
-  if (result.num_turns != null) session.num_turns = result.num_turns;
-  if (result.cost_usd != null) {
-    session.cost_usd = result.cost_usd;
-    session.cost_source = "provider";
-  } else if (result.model && result.input_tokens != null && result.output_tokens != null) {
-    const computed = computeTokenCost(result.model, result.input_tokens, result.output_tokens);
-    if (computed != null) {
-      session.cost_usd = computed;
-      session.cost_source = "computed";
-    }
-  }
-  return session;
-}
 
 /**
  * Runs the planning phase for a job that has needs_plan=true.
@@ -150,20 +130,14 @@ export async function runPlanJob(
       kbContext,
     );
 
-    const planSession = toClaudeSession(planResult);
+    const planSession = toClaudeSession(planResult, "plan");
     const durations = {
       total_ms: Date.now() - startTime,
       plan_ms: planResult.duration_ms,
     };
     const metrics: JobMetrics = {
       durations,
-      claude: {
-        sessions: [planSession],
-        total_input_tokens: planSession.input_tokens,
-        total_output_tokens: planSession.output_tokens,
-        total_cost_usd: planSession.cost_usd,
-        cost_source: planSession.cost_source,
-      },
+      claude: claudeMetrics([planSession]),
     };
 
     if (!planResult.success) {

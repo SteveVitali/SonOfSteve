@@ -112,6 +112,16 @@ describe("HeartbeatSchema", () => {
 });
 
 describe("CompleteJobSchema", () => {
+  it("keeps cache totals when accepting worker metrics", () => {
+    const claude = { total_cache_read_input_tokens: 2000, total_cache_creation_input_tokens: 0 };
+    const parsed = CompleteJobSchema.parse({
+      node_id: "w1",
+      result_summary: "done",
+      metrics: { claude },
+    });
+    expect(parsed.metrics?.claude).toEqual(claude);
+  });
+
   it("accepts minimal completion", () => {
     expect(() =>
       CompleteJobSchema.parse({ node_id: "w1", result_summary: "all good" }),

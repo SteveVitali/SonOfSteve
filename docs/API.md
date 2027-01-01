@@ -2066,12 +2066,16 @@ interface JobDoc {
       sessions?: Array<{
         phase: "plan" | "code" | "review" | "fix" | "respond_comments" | "summary";
         model?: string;
-        input_tokens?: number;
+        input_tokens?: number;  // excludes cache reads and writes
+        cache_read_input_tokens?: number;
+        cache_creation_input_tokens?: number;
         output_tokens?: number;
         duration_ms?: number;
         cost_usd?: number;
       }>;
-      total_input_tokens?: number;
+      total_input_tokens?: number;  // excludes cache reads and writes
+      total_cache_read_input_tokens?: number;
+      total_cache_creation_input_tokens?: number;
       total_output_tokens?: number;
       total_cost_usd?: number;
     };

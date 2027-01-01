@@ -12,6 +12,12 @@ const PHASES: Array<{ key: string; label: string; color: string }> = [
   { key: "prepare_workspace_ms", label: "Workspace", color: "#64748b" },
 ];
 
+function formatInput(input?: number, read?: number, written?: number): string {
+  if (input == null && read == null && written == null) return "\u2014";
+  const tokens = (input ?? 0) + (read ?? 0) + (written ?? 0);
+  return tokens < 1000 ? String(tokens) : `${(tokens / 1000).toFixed(1)}K`;
+}
+
 export function PerformanceCard({ job }: { job: Job }) {
   if (!job.metrics) return null;
 
@@ -82,7 +88,12 @@ export function PerformanceCard({ job }: { job: Job }) {
               <tr>
                 <th style={css.th}>Phase</th>
                 <th style={css.th}>Model</th>
-                <th style={{ ...css.th, textAlign: "right" }}>Input</th>
+                <th
+                  style={{ ...css.th, textAlign: "right" }}
+                  title="Includes cache reads and writes when reported"
+                >
+                  Input
+                </th>
                 <th style={{ ...css.th, textAlign: "right" }}>Output</th>
                 <th style={{ ...css.th, textAlign: "right" }}>Duration</th>
                 <th style={{ ...css.th, textAlign: "right" }}>Cost</th>
@@ -96,7 +107,11 @@ export function PerformanceCard({ job }: { job: Job }) {
                     {s.model?.replace("claude-", "") || "\u2014"}
                   </td>
                   <td style={{ ...css.td, textAlign: "right" }}>
-                    {s.input_tokens ? `${(s.input_tokens / 1000).toFixed(1)}K` : "\u2014"}
+                    {formatInput(
+                      s.input_tokens,
+                      s.cache_read_input_tokens,
+                      s.cache_creation_input_tokens,
+                    )}
                   </td>
                   <td style={{ ...css.td, textAlign: "right" }}>
                     {s.output_tokens ? `${(s.output_tokens / 1000).toFixed(1)}K` : "\u2014"}
@@ -126,9 +141,11 @@ export function PerformanceCard({ job }: { job: Job }) {
                   <td style={css.td}>Total</td>
                   <td style={css.td} />
                   <td style={{ ...css.td, textAlign: "right" }}>
-                    {job.metrics.claude.total_input_tokens
-                      ? `${(job.metrics.claude.total_input_tokens / 1000).toFixed(1)}K`
-                      : ""}
+                    {formatInput(
+                      job.metrics.claude.total_input_tokens,
+                      job.metrics.claude.total_cache_read_input_tokens,
+                      job.metrics.claude.total_cache_creation_input_tokens,
+                    )}
                   </td>
                   <td style={{ ...css.td, textAlign: "right" }}>
                     {job.metrics.claude.total_output_tokens

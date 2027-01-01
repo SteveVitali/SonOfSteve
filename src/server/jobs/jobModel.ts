@@ -113,6 +113,8 @@ const MetricsSchema = z
       .object({
         sessions: z.array(z.any()).optional(),
         total_input_tokens: z.number().optional(),
+        total_cache_read_input_tokens: z.number().optional(),
+        total_cache_creation_input_tokens: z.number().optional(),
         total_output_tokens: z.number().optional(),
         total_cost_usd: z.number().optional(),
         cost_source: z.enum(["provider", "computed"]).optional(),

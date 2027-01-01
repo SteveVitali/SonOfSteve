@@ -120,6 +120,8 @@ export interface ClaudeSession {
   phase: "plan" | "code" | "review" | "fix" | "respond_comments" | "summary";
   model?: string;
   input_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
   output_tokens?: number;
   duration_ms?: number;
   duration_api_ms?: number;
@@ -146,6 +148,8 @@ export interface JobMetrics {
   claude?: {
     sessions?: ClaudeSession[];
     total_input_tokens?: number;
+    total_cache_read_input_tokens?: number;
+    total_cache_creation_input_tokens?: number;
     total_output_tokens?: number;
     total_cost_usd?: number;
     cost_source?: "provider" | "computed";
