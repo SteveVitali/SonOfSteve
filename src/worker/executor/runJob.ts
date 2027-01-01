@@ -1,5 +1,4 @@
 import { createLogger } from "../../shared/logger.js";
-import { computeTokenCost } from "../../shared/modelPricing.js";
 import { jobRequester } from "../../shared/owner.js";
 import { slugify } from "../../shared/slug.js";
 import type { ClaudeSession, JobDoc, JobMetrics } from "../../shared/types.js";
@@ -10,13 +9,8 @@ import { EventEmitter } from "../events.js";
 import { buildCheckEnv } from "./agentSandbox.js";
 import type { CIProvider } from "./ci/ciProvider.js";
 import { createCIProvider } from "./ci/index.js";
-import {
-  type ClaudeResult,
-  formatThreadContext,
-  runClaude,
-  runClaudeFix,
-  runClaudeReview,
-} from "./claude.js";
+import { formatThreadContext, runClaude, runClaudeFix, runClaudeReview } from "./claude.js";
+import { claudeMetrics, toClaudeSession } from "./claudeMetrics.js";
 import { LeaseAbortedError, RequeueError } from "./errors.js";
 import {
   commitAll,
@@ -205,43 +199,9 @@ export async function runJob(
   const durations: NonNullable<JobMetrics["durations"]> = {};
   const claudeSessions: ClaudeSession[] = [];
 
-  function toClaudeSession(result: ClaudeResult, phase: ClaudeSession["phase"]): ClaudeSession {
-    const session: ClaudeSession = { phase, duration_ms: result.duration_ms };
-    if (result.model) session.model = result.model;
-    if (result.input_tokens != null) session.input_tokens = result.input_tokens;
-    if (result.output_tokens != null) session.output_tokens = result.output_tokens;
-    if (result.duration_api_ms != null) session.duration_api_ms = result.duration_api_ms;
-    if (result.num_turns != null) session.num_turns = result.num_turns;
-    if (result.cost_usd != null) {
-      session.cost_usd = result.cost_usd;
-      session.cost_source = "provider";
-    } else if (result.model && result.input_tokens != null && result.output_tokens != null) {
-      const computed = computeTokenCost(result.model, result.input_tokens, result.output_tokens);
-      if (computed != null) {
-        session.cost_usd = computed;
-        session.cost_source = "computed";
-      }
-    }
-    return session;
-  }
-
   function buildMetrics(): JobMetrics {
     durations.total_ms = Date.now() - startTime;
-    const totalIn = claudeSessions.reduce((s, c) => s + (c.input_tokens ?? 0), 0);
-    const totalOut = claudeSessions.reduce((s, c) => s + (c.output_tokens ?? 0), 0);
-    const totalCost = claudeSessions.reduce((s, c) => s + (c.cost_usd ?? 0), 0);
-    const hasProviderCost = claudeSessions.some((c) => c.cost_source === "provider");
-    const hasCost = claudeSessions.some((c) => c.cost_usd != null);
-    return {
-      durations,
-      claude: {
-        sessions: claudeSessions,
-        total_input_tokens: totalIn > 0 ? totalIn : undefined,
-        total_output_tokens: totalOut > 0 ? totalOut : undefined,
-        total_cost_usd: hasCost ? totalCost : undefined,
-        cost_source: hasProviderCost ? "provider" : hasCost ? "computed" : undefined,
-      },
-    };
+    return { durations, claude: claudeMetrics(claudeSessions) };
   }
 
   function checkTimeout() {

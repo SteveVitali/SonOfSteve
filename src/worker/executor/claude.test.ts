@@ -132,6 +132,24 @@ const parts = ${JSON.stringify(parts)};
     expect(r).toMatchObject({ success: true, resultText: "Done.", num_turns: 4, cost_usd: 0.5 });
   });
 
+  it("reads cache usage from nested and top-level results", async () => {
+    const usage = {
+      input_tokens: 0,
+      cache_read_input_tokens: 2048,
+      cache_creation_input_tokens: 300,
+      cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 100 },
+    };
+    for (const fields of [{ usage }, usage]) {
+      emit([Buffer.from(result(fields))]);
+      expect(await runClaude(fake.dir, "task", repo)).toMatchObject({
+        input_tokens: 0,
+        cache_read_input_tokens: 2048,
+        cache_creation_input_tokens: 300,
+        cache_creation_1h_input_tokens: 100,
+      });
+    }
+  });
+
   it("reads usage, model and timing, nested or at the top level", async () => {
     emit([
       Buffer.from(line({ type: "system", subtype: "init", model: "claude-x" })),

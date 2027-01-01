@@ -4,6 +4,14 @@ import { computeTokenCost, normalizeModelId } from "./modelPricing.js";
 const cost = (model: string) => computeTokenCost(model, 1_000_000, 1_000_000);
 
 describe("computeTokenCost", () => {
+  it("prices Claude cache hits by family and assumes short writes without a breakdown", () => {
+    const cache = { cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000 };
+    expect(computeTokenCost("claude-sonnet-4-6", 0, 0, cache)).toBeCloseTo(0.3 + 3.75);
+    expect(computeTokenCost("anthropic/claude-sonnet-5.5", 0, 0, cache)).toBeCloseTo(0.1 + 2.5);
+    expect(computeTokenCost("claude-fable-5-2", 0, 0, cache)).toBeCloseTo(0.2 + 10);
+    expect(computeTokenCost("unknown", 0, 0, cache)).toBeNull();
+  });
+
   it("prices current models", () => {
     expect(cost("claude-opus-5-5")).toBeCloseTo(24);
     expect(cost("claude-sonnet-5-5")).toBeCloseTo(12);

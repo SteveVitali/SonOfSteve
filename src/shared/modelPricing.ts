@@ -8,11 +8,15 @@
 interface ModelPrice {
   input_per_token: number;
   output_per_token: number;
+  cache_read_per_token: number;
 }
 
-const perMTok = (input: number, output: number): ModelPrice => ({
+// Claude cache reads normally cost 10% of input. Some families have lower rates.
+// https://platform.claude.com/docs/en/about-claude/pricing
+const perMTok = (input: number, output: number, cacheRead = input * 0.1): ModelPrice => ({
   input_per_token: input / 1e6,
   output_per_token: output / 1e6,
+  cache_read_per_token: cacheRead / 1e6,
 });
 
 /**
@@ -22,10 +26,11 @@ const perMTok = (input: number, output: number): ModelPrice => ({
  * pricier "claude-opus-4".
  */
 const FAMILY_PRICES: Record<string, ModelPrice> = {
-  "claude-fable-5-2": perMTok(8, 40),
-  "claude-fable-5-1": perMTok(10, 50),
+  "claude-fable-5-2": perMTok(8, 40, 0.2),
+  "claude-fable-5-1": perMTok(10, 50, 0.25),
   "claude-fable-5": perMTok(10, 50),
-  "claude-opus-5-5": perMTok(4, 20),
+  "claude-opus-5-6": perMTok(4, 20, 0.2),
+  "claude-opus-5-5": perMTok(4, 20, 0.2),
   "claude-opus-5": perMTok(5, 25),
   "claude-opus-4-8": perMTok(5, 25),
   "claude-opus-4-7": perMTok(5, 25),
@@ -33,7 +38,8 @@ const FAMILY_PRICES: Record<string, ModelPrice> = {
   "claude-opus-4-5": perMTok(5, 25),
   "claude-opus-4-1": perMTok(15, 75),
   "claude-opus-4": perMTok(15, 75),
-  "claude-sonnet-5-5": perMTok(2, 10),
+  "claude-sonnet-5-6": perMTok(2, 10, 0.1),
+  "claude-sonnet-5-5": perMTok(2, 10, 0.1),
   "claude-sonnet-5": perMTok(2, 10),
   "claude-sonnet-4": perMTok(3, 15),
   // Haiku 5.5 has a second rate card above 100K-token prompts ($0.50/$2.50);
@@ -88,8 +94,23 @@ export function computeTokenCost(
   model: string,
   inputTokens: number,
   outputTokens: number,
+  cache?: {
+    cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+    cache_creation_1h_input_tokens?: number;
+  },
 ): number | null {
   const price = findPrice(model);
   if (!price) return null;
-  return inputTokens * price.input_per_token + outputTokens * price.output_per_token;
+  const base = inputTokens * price.input_per_token + outputTokens * price.output_per_token;
+  if (!cache || !normalizeModelId(model).startsWith("claude-")) return base;
+
+  // The creation total includes both TTLs. Without a split, assume the default 5m.
+  const longWrites = cache.cache_creation_1h_input_tokens ?? 0;
+  const shortWrites = Math.max(0, (cache.cache_creation_input_tokens ?? 0) - longWrites);
+  return (
+    base +
+    (cache.cache_read_input_tokens ?? 0) * price.cache_read_per_token +
+    (shortWrites * 1.25 + longWrites * 2) * price.input_per_token
+  );
 }

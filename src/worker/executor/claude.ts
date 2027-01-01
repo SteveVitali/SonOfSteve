@@ -26,6 +26,9 @@ export interface ClaudeResult {
   logPath: string;
   model?: string;
   input_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_creation_1h_input_tokens?: number;
   output_tokens?: number;
   duration_ms?: number;
   duration_api_ms?: number;
@@ -724,6 +727,9 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
     // Metrics captured from stream-json events
     let resultModel: string | undefined;
     let resultInputTokens: number | undefined;
+    let cacheReadTokens: number | undefined;
+    let cacheCreationTokens: number | undefined;
+    let cacheCreation1hTokens: number | undefined;
     let resultOutputTokens: number | undefined;
     let resultDurationMs: number | undefined;
     let resultDurationApiMs: number | undefined;
@@ -799,6 +805,10 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
           // Usage may be nested under a usage object or at top level
           const usage = obj.usage || obj;
           if (usage.input_tokens != null) resultInputTokens = usage.input_tokens;
+          cacheReadTokens = usage.cache_read_input_tokens ?? cacheReadTokens;
+          cacheCreationTokens = usage.cache_creation_input_tokens ?? cacheCreationTokens;
+          cacheCreation1hTokens =
+            usage.cache_creation?.ephemeral_1h_input_tokens ?? cacheCreation1hTokens;
           if (usage.output_tokens != null) resultOutputTokens = usage.output_tokens;
         }
       } catch {
@@ -890,6 +900,9 @@ function runClaudeProcess(opts: ClaudeProcessOptions): Promise<ClaudeResult> {
         logPath,
         model: resultModel,
         input_tokens: resultInputTokens,
+        cache_read_input_tokens: cacheReadTokens,
+        cache_creation_input_tokens: cacheCreationTokens,
+        cache_creation_1h_input_tokens: cacheCreation1hTokens,
         output_tokens: resultOutputTokens,
         duration_ms: resultDurationMs ?? Date.now() - startTime,
         duration_api_ms: resultDurationApiMs,

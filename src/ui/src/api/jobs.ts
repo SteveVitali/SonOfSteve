@@ -44,6 +44,8 @@ export interface Job {
         phase: string;
         model?: string;
         input_tokens?: number;
+        cache_read_input_tokens?: number;
+        cache_creation_input_tokens?: number;
         output_tokens?: number;
         duration_ms?: number;
         duration_api_ms?: number;
@@ -52,6 +54,8 @@ export interface Job {
         cost_source?: string;
       }>;
       total_input_tokens?: number;
+      total_cache_read_input_tokens?: number;
+      total_cache_creation_input_tokens?: number;
       total_output_tokens?: number;
       total_cost_usd?: number;
       cost_source?: string;
