@@ -13,6 +13,7 @@ import { css } from "../../styles/theme.js";
 import { relativeTime, shortId } from "../../utils/format.js";
 import { renderMarkdown } from "../../utils/renderMarkdown.js";
 import { Spinner } from "../shared/Spinner.js";
+import { mergeSentMessages } from "./mergeSentMessages.js";
 
 function MessageBubble({ msg }: { msg: ConversationMessage }) {
   const isUser = msg.role === "user";
@@ -343,10 +344,14 @@ export function ChatDetail() {
       // Replace optimistic message with real ones
       setConversation((prev) => {
         if (!prev) return prev;
-        const withoutOptimistic = prev.messages.filter((m) => m.id !== optimisticUserMsg.id);
         const updated = {
           ...prev,
-          messages: [...withoutOptimistic, res.userMessage, res.assistantMessage],
+          messages: mergeSentMessages(
+            prev.messages,
+            optimisticUserMsg.id,
+            res.userMessage,
+            res.assistantMessage,
+          ),
           title: prev.title || undefined,
         };
         if (res.action.taskId) {
