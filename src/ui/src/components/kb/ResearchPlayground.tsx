@@ -15,10 +15,11 @@ import {
 } from "./kbShared.js";
 import { MetricsSummary, ResearchTimeline } from "./ResearchTimeline.js";
 
-const STRATEGY_DESCRIPTIONS: Record<ResearchStrategy, string> = {
-  simple: "Fast — HyDE + reranking (2-4s, ~3 LLM calls)",
-  deep: "Thorough — decomposition + follow-up retrieval + CRAG-style grading (5-15s, ~5-10 LLM calls)",
-  agent: "Full agent — ReAct tool-use loop (10-30s, ~8-20 LLM calls)",
+// Default budgets from STRATEGY_PROFILES, shared with the routing config picker.
+export const STRATEGY_DESCRIPTIONS: Record<ResearchStrategy, string> = {
+  simple: "HyDE + reranking (10 s budget, up to 3 LLM calls)",
+  deep: "Decomposition + follow-up retrieval + CRAG-style grading (30 s budget, up to 10 LLM calls)",
+  agent: "ReAct tool-use loop (60 s budget, up to 20 LLM calls)",
 };
 
 export function ResearchPlayground() {

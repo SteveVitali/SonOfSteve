@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getRoutingConfig, type ResearchStrategy, saveRoutingConfig } from "../../api.js";
 import { css } from "../../styles/theme.js";
 import { ResearchHistory } from "../kb/ResearchHistory.js";
-import { ResearchPlayground } from "../kb/ResearchPlayground.js";
+import { ResearchPlayground, STRATEGY_DESCRIPTIONS } from "../kb/ResearchPlayground.js";
 import { StrategyComparison } from "../kb/StrategyComparison.js";
 import { CapabilityNotice } from "../shared/CapabilityNotice.js";
 import { PageHeader } from "../shared/PageHeader.js";
@@ -10,20 +10,12 @@ import { PageHeader } from "../shared/PageHeader.js";
 const STRATEGY_OPTIONS: Array<{ value: ResearchStrategy | ""; label: string; desc: string }> = [
   {
     value: "",
-    label: "Off (basic vector search)",
-    desc: "Use basic vector search for KB context in chat/Slack",
+    label: "Off (hybrid search)",
+    desc: "Combine vector and keyword (BM25) search for KB context in chat/Slack",
   },
-  { value: "simple", label: "Simple", desc: "Fast — HyDE + reranking (~2-4s, ~3 LLM calls)" },
-  {
-    value: "deep",
-    label: "Deep",
-    desc: "Thorough — decomposition + follow-up retrieval + CRAG-style grading (~5-15s, ~5-10 LLM calls)",
-  },
-  {
-    value: "agent",
-    label: "Agent",
-    desc: "Full agent — ReAct tool-use loop (~10-30s, ~8-20 LLM calls)",
-  },
+  { value: "simple", label: "Simple", desc: STRATEGY_DESCRIPTIONS.simple },
+  { value: "deep", label: "Deep", desc: STRATEGY_DESCRIPTIONS.deep },
+  { value: "agent", label: "Agent", desc: STRATEGY_DESCRIPTIONS.agent },
 ];
 
 // The server's budget when kb_context_max_tokens is unset (DEFAULT_KB_MAX_TOKENS in
