@@ -165,7 +165,7 @@ const CHARS_PER_TOKEN = 4;
 const DEFAULT_KB_MAX_TOKENS = 2000;
 
 /**
- * Format basic vector search results into a context string, truncated to maxChars.
+ * Format hybrid search results into a context string, truncated to maxChars.
  */
 function formatSearchResults(results: KBSearchResult[], maxChars: number): string {
   let totalChars = 0;
@@ -182,7 +182,7 @@ function formatSearchResults(results: KBSearchResult[], maxChars: number): strin
 }
 
 /**
- * Basic vector search fallback — search KBs and format results.
+ * Hybrid search fallback — search KBs and format results.
  */
 async function basicKBSearch(query: string, scopes: KBScope[], maxChars: number): Promise<string> {
   const results = await searchKnowledgeBases({ query, scopes });
@@ -194,7 +194,7 @@ async function basicKBSearch(query: string, scopes: KBScope[], maxChars: number)
 /**
  * Build knowledge base context by searching enabled KBs with the user's message.
  * When `kb_research_strategy` is set in routing config, uses the advanced research
- * pipeline for richer context. Otherwise falls back to basic vector search.
+ * pipeline for richer context. Otherwise falls back to hybrid search.
  */
 async function buildKBContext(userMessage: string, scopes: KBScope[]): Promise<string> {
   if (!getCapabilities().knowledge.enabled) return "(No knowledge base context available)";
@@ -221,7 +221,7 @@ async function buildKBContext(userMessage: string, scopes: KBScope[]): Promise<s
       );
     }
 
-    // Fallback: basic vector search
+    // Fallback: hybrid search
     const context = await basicKBSearch(userMessage, scopes, maxChars);
 
     if (context !== "(No knowledge base context available)") {

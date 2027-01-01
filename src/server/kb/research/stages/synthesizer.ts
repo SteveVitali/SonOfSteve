@@ -169,7 +169,7 @@ export function runSynthesizer(
 
   // Assemble final context
   const parts: string[] = [
-    "The following context was retrieved from knowledge bases via semantic search.",
+    "The following context was retrieved from knowledge bases.",
     `Research strategy: ${config.strategy} | Sources: ${topChunks.length} chunks`,
     "",
     "### Sources",

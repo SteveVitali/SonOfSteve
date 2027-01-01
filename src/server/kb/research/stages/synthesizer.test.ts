@@ -113,14 +113,17 @@ describe("synthesizer", () => {
     expect(result.chunks_used).toHaveLength(2);
   });
 
-  it("includes strategy name in context", () => {
+  it("names the strategy without assuming a search method for every chunk", () => {
     const config = makeConfig({ strategy: "deep" });
     const audit = new AuditEmitter("q", ["chat"], config);
     const recorder = audit.startStep("synthesis", 0);
     const chunks = [makeChunk()];
 
     const result = runSynthesizer("q", chunks, "", config, recorder);
-    expect(result.context).toContain("deep");
+    expect(result.context.split("\n")[0]).toBe(
+      "The following context was retrieved from knowledge bases.",
+    );
+    expect(result.context).toContain("Research strategy: deep");
   });
 });
 

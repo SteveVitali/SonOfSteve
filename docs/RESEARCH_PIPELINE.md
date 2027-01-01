@@ -338,7 +338,7 @@ Synthesis turns the accumulated chunks into text. There are two functions in [`s
 **`runSynthesizer`** ends every run, including `agent` runs. It makes no LLM call. It takes the first `max_chunks_per_query` chunks of the accumulated set, which after an evaluation are in LLM-score order, and builds the `context` string:
 
 ```text
-The following context was retrieved from knowledge bases via semantic search.
+The following context was retrieved from knowledge bases.
 Research strategy: deep | Sources: 8 chunks
 
 ### Sources
@@ -670,7 +670,7 @@ Both POST routes stream when the request has `Accept: text/x-ndjson`: one event 
 
 The **Research** tab (`/research`, [`ResearchPage.tsx`](../src/ui/src/components/research/ResearchPage.tsx)) holds four cards. A capability notice at the top says why research is off, if it is.
 
-**Global Research Config.** A strategy picker ("Off (basic vector search)", Simple, Deep, Agent) and a token budget field (500-32,000 in steps of 500; default 2,000), saved as `kb_research_strategy` and `kb_context_max_tokens` in `routing-config.yaml`. The card says plainly that they apply only to system prompts that use the older `{KB_CONTEXT}` placeholder; with the shipped `{CONTEXT}` prompt they have no effect. See [Legacy KB context](#legacy-kb-context-and-the-research-page-settings).
+**Global Research Config.** A strategy picker ("Off (hybrid search)", Simple, Deep, Agent) and a token budget field (500-32,000 in steps of 500; default 2,000), saved as `kb_research_strategy` and `kb_context_max_tokens` in `routing-config.yaml`. The card says plainly that they apply only to system prompts that use the older `{KB_CONTEXT}` placeholder; with the shipped `{CONTEXT}` prompt they have no effect. See [Legacy KB context](#legacy-kb-context-and-the-research-page-settings).
 
 **Research Playground** ([`ResearchPlayground.tsx`](../src/ui/src/components/kb/ResearchPlayground.tsx)). Pick a strategy (default `deep`), optionally type a research model ID (sent as `config_overrides.model`; the server drops IDs that don't match the pattern), toggle scopes (all five on by default) and run a query. The request streams NDJSON: while it runs, the card shows the current stage and running counts of `llm_call` and `retrieval` events. When it finishes, it shows the metrics, the pipeline timeline from `result.audit`, the retrieved chunks and the reasoning trace (both collapsed), and the context string in a panel labelled "Synthesized Answer", although it is the raw retrieved context, not an LLM answer ([#106](https://github.com/SteveVitali/SonOfSteve/issues/106)). The playground has no controls for the `enable_*` flags or budgets.
 
